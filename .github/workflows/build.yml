@@ -3,17 +3,31 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+concurrency:
+  group: dwl-native-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 60
+    env:
+      VCPKG_BINARY_SOURCES: 'clear;files,C:/dwl-vcpkg-cache,readwrite'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Configure and build DLL
+      - name: Prepare dependency cache
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force C:/dwl-vcpkg-cache | Out-Null
+      - name: Restore compiled dependencies
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: C:/dwl-vcpkg-cache
+          key: dwl-vcpkg-win2022-release-v1-${{ hashFiles('Source/vcpkg*.json', 'Source/triplets/*.cmake') }}
+      - name: Configure and install Release dependencies
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -24,8 +38,23 @@ jobs:
           git clone --depth 1 https://github.com/QTR-Modding/SKSE-Menu-Framework-3-API.git SMF_API
           $header = (Get-ChildItem SMF_API -Recurse -Filter SKSEMenuFramework.h | Select-Object -First 1).DirectoryName
           if (!$header) { throw 'SKSEMenuFramework.h not found' }
-          cmake -S Source -B build-native -G "Visual Studio 17 2022" -A x64 "-DCMAKE_TOOLCHAIN_FILE=$v/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=x64-windows-static-md" "-DSMF_HEADER_DIR=$header"
-          cmake --build build-native --config Release --target DWL
+          cmake -S Source -B build-native -G "Visual Studio 17 2022" -A x64 "-DCMAKE_TOOLCHAIN_FILE=$v/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=x64-windows-static-md-release" "-DVCPKG_OVERLAY_TRIPLETS=$PWD/Source/triplets" "-DSMF_HEADER_DIR=$header"
+      - name: Save compiled dependencies before plugin build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:/dwl-vcpkg-cache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Compile DWL DLL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake --build build-native --config Release --target DWL --parallel 2
+      - name: Validate and package DLL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
           $dll = 'build-native/Release/DWL.dll'
           if (!(Test-Path $dll)) { throw 'DLL missing' }
           $b = [IO.File]::ReadAllBytes((Resolve-Path $dll))
