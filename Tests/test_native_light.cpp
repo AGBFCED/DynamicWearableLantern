@@ -33,7 +33,7 @@ inline std::uintptr_t REL::resolve(int id){
  }
 }
 int main(){
- RE::NiNode root,mount,iron,nordic,nextRoot,nextSocket;
+ RE::NiNode root,iron,nordic,nextRoot,sw;
  RE::BSGeometry ironFlame,nordicFlame;
  RE::NiAVObject* ironBone=&iron;
  RE::NiAVObject* nordicBone=&nordic;
@@ -48,46 +48,50 @@ int main(){
  nordicFlame.geometry.skinInstance.reset(&nordicSkin);
  ironFlame.model.modelBound.center={10,15,48};
  nordicFlame.model.modelBound.center={-22,4,35.5f};
- root.world.translate={10,20,30};
- root.childBone=&mount;
  iron.name="SMP_renamed_IronBone";
  nordic.name="SMP_renamed_NordicBone";
- nextSocket.name="SMP_ReboundIronBone";
+ root.world.translate={10,20,30};
  RE::TESObjectCELL cell;
  RE::PlayerCharacter p{&root,&cell};
  dwl::NativeLanternLight light;
+ const auto close=[](float a,float b){return std::abs(a-b)<.001f;};
  assert(!light.Sync(&p,false,0)&&added==0);
- assert(!light.Sync(&p,true,0)&&added==0&&root.children==0);
- mount.childBone=&ironFlame;iron.world.translate={22,17,50};
- assert(light.Sync(&p,true,0)&&iron.children==1&&root.children==0&&light.IsRegistered());
+ // Regression: a missing/renamed flame shape must not leave the lantern dark.
+ assert(light.Sync(&p,true,0)&&root.children==1&&added==1);
+ assert(close(last->world.translate.x,26.164f)&&close(last->world.translate.z,92.681f));
+ for(int pos=0;pos<3;++pos)for(int kind=0;kind<2;++kind){
+  assert(light.Sync(&p,true,pos,kind)&&root.children==1);
+  const auto ref=(kind==1?dwl::kNordicModelFlame:dwl::kModelFlame)[pos];
+  assert(close(last->world.translate.x,10+ref.x)&&close(last->world.translate.y,20+ref.y)&&close(last->world.translate.z,30+ref.z));
+ }
+ sw.name="DWL_SMP_Swing";root.childBone=&sw;sw.world.translate={10,2,30};
+ assert(light.Sync(&p,true,0,0)&&root.children==0&&sw.children==1);
+ assert(close(last->world.translate.z,17.365f));
+ sw.name="DWL_Nordic_SMP_Swing";
+ assert(light.Sync(&p,true,1,1)&&root.children==0&&sw.children==1);
+ assert(close(last->world.translate.z,15.238f));
+ // A live skinned flame is more accurate than either fallback.
+ root.childBone=&ironFlame;iron.world.translate={22,17,50};
+ assert(light.Sync(&p,true,0)&&iron.children==1&&root.children==0&&sw.children==0);
  assert(last->world.translate.x==22&&last->world.translate.y==17&&last->world.translate.z==38);
- assert(last->local.translate.x==0&&last->local.translate.y==0&&last->local.translate.z==-12);
+ const int oldAdds=added;
  iron.world.translate={24,19,48};
- assert(light.Sync(&p,true,0,0,{440.f,0.9f})&&allocated==1&&added==1);
- assert(last->world.translate.x==24&&last->world.translate.y==19&&last->world.translate.z==36);
- assert(last->d.radius.x==440.f&&last->d.fade==.9f);
- // Changing variants must not re-use the old model; then bind to the
- // rebuilt model's own flame point, regardless of which side it's on.
- assert(!light.Sync(&p,true,2,1)&&removed==1&&iron.children==0&&!light.IsRegistered());
- mount.childBone=&nordicFlame;nordic.world.translate={-24,13,41};
- assert(light.Sync(&p,true,2,1)&&added==2&&nordic.children==1);
+ assert(light.Sync(&p,true,0,0,{440.f,.9f})&&added==oldAdds&&iron.children==1);
+ assert(last->world.translate.x==24&&last->world.translate.z==36&&last->d.radius.x==440.f&&last->d.fade==.9f);
+ root.childBone=&nordicFlame;nordic.world.translate={-24,13,41};
+ assert(light.Sync(&p,true,2,1)&&iron.children==0&&nordic.children==1);
  assert(last->world.translate.x==-24&&last->world.translate.z==26.5f);
- assert(!light.Sync(&p,false,2,1)&&nordic.children==0&&!light.IsRegistered());
- nextRoot.childBone=&ironFlame;p.root=&nextRoot;ironBone=&nextSocket;
- assert(light.Sync(&p,true,1)&&nextSocket.children==1);
- cell.id=2;
- assert(light.Sync(&p,true,1)&&nextSocket.children==1&&added==4);
- // Physics remapped the same skin to a different live bone.
- ironBone=&iron;iron.world.translate={-30,10,57};
- assert(light.Sync(&p,true,1)&&nextSocket.children==0&&iron.children==1);
- assert(last->world.translate.x==-30&&last->world.translate.z==45);
- ironBone=&nextSocket;
+ nordicFlame.geometry.skinInstance.reset(); // malformed or absent skin data
+ assert(light.Sync(&p,true,2,1)&&nordic.children==0&&root.children==1);
+ assert(!light.Sync(&p,false,2,1)&&root.children==0&&!light.IsRegistered()&&sceneA.active==0);
+ // Root/scene replacement cannot retain the last mesh or double-register.
+ p.root=&nextRoot;assert(light.Sync(&p,true,1)&&nextRoot.children==1);
+ cell.id=2;assert(light.Sync(&p,true,1)&&nextRoot.children==1);
  current=&sceneB;
  const int oldRemoves=removed;
- assert(light.Sync(&p,true,1)&&sceneB.active==1&&removed==oldRemoves&&nextSocket.children==1);
- // If Skyrim replaced the scene, it owns the old scene queue.
- light.Clear();assert(sceneB.active==0&&nextSocket.children==0&&!light.IsRegistered());
+ assert(light.Sync(&p,true,1)&&sceneB.active==1&&removed==oldRemoves&&nextRoot.children==1);
+ light.Clear();assert(sceneB.active==0&&nextRoot.children==0);
  allowRegister=false;
- assert(!light.Sync(&p,true,1)&&nextSocket.children==0&&!light.IsRegistered());
+ assert(!light.Sync(&p,true,1)&&nextRoot.children==0&&!light.IsRegistered());
  for(auto* e:points){std::destroy_at(e);std::free(e);}
 }

@@ -33,6 +33,32 @@ inline FlameMount FindFlameMount(RE::NiAVObject* root,int kind){
  return {bone,center};
 }
 
+// Keep the renderer serviceable during actor/armor 3D rebuilds and with
+// custom meshes whose skin shape cannot be resolved. These are the tested
+// placement offsets used in the 0.4.9 renderer, not a light on the player origin.
+struct LightOffset {float x,y,z;};
+inline constexpr std::array<LightOffset,3> kModelFlame{{
+ {16.164f,-9.882f,62.681f},{14.884f,9.100f,62.681f},{-14.884f,9.100f,62.681f}
+}};
+inline constexpr std::array<LightOffset,3> kSwingFlame{{
+ {0.0f,0.0f,-12.635f},{0.0f,0.0f,-12.635f},{0.0f,0.0f,-12.635f}
+}};
+#include "NordicFlame.inc"
+inline FlameMount ResolveFlameMount(RE::NiAVObject* root,int kind,int pos){
+ if(!root||kind<0||kind>1||pos<0||pos>=3)return {};
+ if(const auto nearest=FindFlameMount(root,kind);nearest.bone)return nearest;
+ static const RE::BSFixedString iron("DWL_SMP_Swing");
+ static const RE::BSFixedString nordic("DWL_Nordic_SMP_Swing");
+ if(auto* object=root->GetObjectByName(kind==1?nordic:iron)){
+  if(auto* swing=object->AsNode()){
+   const auto o=(kind==1?kNordicSwingFlame:kSwingFlame)[pos];
+   return {swing,{o.x,o.y,o.z}};
+  }
+ }
+ const auto o=(kind==1?kNordicModelFlame:kModelFlame)[pos];
+ return {root->AsNode(),{o.x,o.y,o.z}};
+}
+
 // This bridge is called only behind the exact Skyrim SE 1.5.97 loader gate.
 // Engine signatures + Address Library IDs: maintained alandtse CommonLibSSE-NG,
 // RE/N/NiPointLight.h, RE/B/BSShaderManager.h and RE/S/ShadowSceneNode.cpp.
@@ -118,9 +144,7 @@ public:
   auto* world=render::MainShadowScene();
   if(!world){Clear();return false;}
 
-  // Do not light the actor root while equipment is changing or its 3D
-  // is unavailable. The next game task tries the current equipment again.
-  const auto mount=FindFlameMount(root,kind);
+  const auto mount=ResolveFlameMount(root,kind,pos);
   auto* socket=mount.bone;
   if(!socket){Clear();return false;}
   const auto cellID=parentCell->GetFormID();

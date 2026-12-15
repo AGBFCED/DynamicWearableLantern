@@ -46,7 +46,7 @@ Clock::time_point settingsDue{};
 std::uint64_t configRevision=0;
 bool settingsDirty=false,settingsWriteFailed=false;
 Clock::time_point lastTick{}, hudUntil{};  // lastTick is game-thread only; hudUntil protected by lock
-bool wasBurning=false, equipped=false, hudPlayable=false;
+bool wasBurning=false, equipped=false, hudPlayable=false, lastVisualLit=false;
 struct SaveData { std::uint32_t fuel; std::uint32_t lit; };
 static_assert(sizeof(SaveData)==8);
 std::optional<SaveData> restore;
@@ -113,13 +113,13 @@ void Apply(bool force=false){
  auto* p=RE::PlayerCharacter::GetSingleton();
  const int worn=WornLantern(p);
  Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
+ // Never rebuild the character while its arm gesture is still active.
+ if(livearm::Active()|| (worn>=0&&!SafeRefresh(p))){pending=true;return;}
  bool changed=false, anyForm=false;
  for(int kind=0;kind<2;++kind){
   auto* aa=Form<RE::TESObjectARMA>(addons[kind]);if(!aa)continue;
   anyForm=true;
-  // Keep the same live armor model through ignition/snuff. Rebuilding the
-  // actor's 3D to swap meshes interrupts the arm graph right at the cue.
-  const auto path=WornModelPath(kind,snapshot.config.position,worn);
+  const auto path=WornModelPath(kind,snapshot.config.position,worn,snapshot.lit);
   for(auto& model:aa->bipedModels){
    const auto* old=model.GetModel();
    if(!old||std::strcmp(old,path)!=0){model.SetModel(path);if(kind==worn)changed=true;}
@@ -130,8 +130,8 @@ void Apply(bool force=false){
  pending=false;
  if(worn<0){needsRefresh=false;return;}
  if(needsRefresh.load()){
-   if(!SafeRefresh(p)||livearm::Active()){pending=true;return;}
-   // Experimental: same armor record, request 3D rebuild once. Not a per-frame hook.
+   // Switch the authored flame model once, after the arm has released.
+   // No per-frame rebuilds, and no actor re-equip or inventory edits.
    nativeLight.Clear();nativeLightActive=false;
    p->DoReset3D(false);needsRefresh=false;
  }
@@ -251,29 +251,10 @@ bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
  lastTick=now;wasBurning=false;
  return true;
 }
-bool SyncFlame(RE::PlayerCharacter* actor,int kind,bool on){
- if(!actor)return false;
- auto* third=actor->Get3D(false);
- auto* first=actor->Get3D(true);
- bool found=false;
- for(auto* root:{third,first==third?nullptr:first}){
-  if(!root)continue;
-  for(int k=0;k<2;++k){
-   // Toggle only the skinned flame, never the lantern or its skeleton.
-   if(auto* flame=FindFlameVisual(root,k)){
-    flame->SetAppCulled(!on||kind!=k);
-    found|=kind==k;
-   }
-  }
- }
- return found;
-}
-bool SyncLight(RE::PlayerCharacter* actor,int kind){
+void SyncLight(RE::PlayerCharacter* actor,int kind){
  Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
- const bool found=SyncFlame(actor,kind,snapshot.lit);
  nativeLightActive=nativeLight.Sync(actor,snapshot.lit&&kind>=0,snapshot.config.position,kind,
     ComputeLightSettings(snapshot.config,snapshot.fuel));
- return found;
 }
 void Tick(){
  FlushSettings();
@@ -339,10 +320,12 @@ void Tick(){
  }
  {std::scoped_lock g(lock);wasBurning=canChange&&state.lit;}
  if(empty&&action.action==ActionCue::Snuff)StopAction(true);
- AdvanceAction(p,canChange,now);
  livearm::Maintain(p->Get3D(false),AnimSafe(p),now);
+ AdvanceAction(p,canChange,now);
  lastLanternKind=kind;
- if(modelChanged||pending.load()||needsRefresh.load())Apply();
+ bool visualLit;{std::scoped_lock g(lock);visualLit=worn&&state.lit;}
+ if(modelChanged||visualLit!=lastVisualLit||pending.load()||needsRefresh.load())Apply();
+ lastVisualLit=visualLit;
  SyncLight(p,kind);
  if(gearGesture){
   const auto cue=*gearGesture;
@@ -530,7 +513,7 @@ void RegisterMenu(){
 }
 void ResetTransient(){
  FlushSettings(true);previewHud=false;
- StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;
+ StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;lastVisualLit=false;
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
  nativeLight.Clear();nativeLightActive=false;
  std::scoped_lock g(lock);

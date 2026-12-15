@@ -28,7 +28,7 @@ struct LanternCue {
   const auto elapsed=now-started;
   const auto audioTail=AudioLengthMs(action)+45;
   if(now-audioStarted<audioTail)return false;
-  const auto minimumAnimated=action==ActionCue::Ignite?965:900;
+  const auto minimumAnimated=action==ActionCue::Ignite?1000:940;
   const auto watchdog=action==ActionCue::Ignite?1070:1005;
   return !waitForMarker||(marker&&elapsed>=minimumAnimated)||elapsed>=watchdog;
  }

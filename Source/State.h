@@ -53,9 +53,10 @@ constexpr const char* ModelPath(int kind,int pos,bool on){
  const auto index=std::clamp(pos,0,2);
  return (kind==1?nordicPaths:paths)[index][on?1:0];
 }
-// Ignition affects the visibility of the live flame, never the equipment mesh.
-constexpr const char* WornModelPath(int kind,int pos,int wornKind){
- return ModelPath(kind,pos,kind==wornKind);
+// Models authored ON/OFF carry their own visible/absent flames, so keeping
+// the intended path does not depend on runtime child lookup or a cull flag.
+constexpr const char* WornModelPath(int kind,int pos,int wornKind,bool lit){
+ return ModelPath(kind,pos,lit&&kind==wornKind);
 }
 
 struct LightTuning { float radius=380.0f, brightness=1.35f; };
