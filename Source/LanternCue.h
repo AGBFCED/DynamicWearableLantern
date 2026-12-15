@@ -10,19 +10,26 @@ constexpr std::int64_t AudioLengthMs(ActionCue action){
 struct LanternCue {
  ActionCue action{ActionCue::None};
  std::int64_t started=0;
+ std::int64_t audioStarted=-1;
  bool waitForMarker=false;
  bool marker=false;
  bool active() const {return action!=ActionCue::None;}
  constexpr void begin(ActionCue what,std::int64_t now){
-  action=what;started=now;waitForMarker=false;marker=false;
+  action=what;started=now;audioStarted=-1;waitForMarker=false;marker=false;
  }
- constexpr void cancel(){action=ActionCue::None;marker=false;waitForMarker=false;}
+ constexpr void cancel(){action=ActionCue::None;audioStarted=-1;marker=false;waitForMarker=false;}
+ constexpr bool audioDue(std::int64_t now) const {
+  if(action==ActionCue::None||audioStarted>=0||now<started)return false;
+  return !waitForMarker||now-started>=(action==ActionCue::Ignite?235:195);
+ }
+ constexpr void markAudio(std::int64_t now){audioStarted=now;}
  constexpr bool ready(std::int64_t now) const {
-  if(action==ActionCue::None||now<started)return false;
+  if(action==ActionCue::None||now<started||audioStarted<0)return false;
   const auto elapsed=now-started;
   const auto audioTail=AudioLengthMs(action)+45;
-  if(elapsed<audioTail)return false;
-  return !waitForMarker||marker||elapsed>=1250;
+  if(now-audioStarted<audioTail)return false;
+  const auto watchdog=action==ActionCue::Ignite?865:800;
+  return !waitForMarker||marker||elapsed>=watchdog;
  }
 };
 

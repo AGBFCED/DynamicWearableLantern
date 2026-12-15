@@ -136,6 +136,23 @@ bool HasClip(const wchar_t* file){
  const auto path=std::filesystem::path(L"Data/meshes/actors/character/animations/DWL")/file;
  return std::filesystem::is_regular_file(path,ec);
 }
+struct MotionFiles {
+ const wchar_t* equipFile;const char* equip;
+ const wchar_t* onFile;const char* on;
+ const wchar_t* offFile;const char* off;
+};
+inline constexpr MotionFiles motions[]={
+ {L"dwl_equip.hkx","DWL_Equip",L"dwl_lantern_on.hkx","DWL_LanternOn",L"dwl_lantern_off.hkx","DWL_LanternOff"},
+ {L"dwl_equip_fr.hkx","DWL_EquipFR",L"dwl_lantern_on_fr.hkx","DWL_LanternOnFR",L"dwl_lantern_off_fr.hkx","DWL_LanternOffFR"},
+ {L"dwl_equip_fl.hkx","DWL_EquipFL",L"dwl_lantern_on_fl.hkx","DWL_LanternOnFL",L"dwl_lantern_off_fl.hkx","DWL_LanternOffFL"}
+};
+bool AnimSafe(RE::PlayerCharacter* actor){
+ if(!actor||actor->IsWeaponDrawn()||actor->IsSprinting())return false;
+ auto* camera=RE::PlayerCamera::GetSingleton();
+ if(!camera||camera->IsInFirstPerson())return false;
+ float speed=0.0f;
+ return !actor->GetGraphVariableFloat(RE::BSFixedString("Speed"),speed)||speed<16.0f;
+}
 class CueListener final:public RE::BSTEventSink<RE::BSAnimationGraphEvent>{
  public:
  RE::BSEventNotifyControl ProcessEvent(const RE::BSAnimationGraphEvent* e,RE::BSTEventSource<RE::BSAnimationGraphEvent>*) override{
@@ -167,8 +184,8 @@ void PlayActionSound(RE::PlayerCharacter* actor,ActionCue cue){
 }
 void RequestAction(RE::PlayerCharacter* actor){
  if(action.active())return;
- bool lit,empty,autoRefill;
- {std::scoped_lock g(lock);lit=state.lit;empty=!state.fuel;autoRefill=state.config.autoRefill;}
+ bool lit,empty,autoRefill;int position;
+ {std::scoped_lock g(lock);lit=state.lit;empty=!state.fuel;autoRefill=state.config.autoRefill;position=state.config.position;}
  if(!lit&&empty&&!autoRefill){Status("Lantern is empty. Refill it with Lantern Oil.");return;}
  if(!lit&&empty){
   auto* data=RE::TESDataHandler::GetSingleton();
@@ -180,13 +197,17 @@ void RequestAction(RE::PlayerCharacter* actor){
  }
  const auto cue=lit?ActionCue::Snuff:ActionCue::Ignite;
  action.begin(cue,Millis(Clock::now()));actionPending=true;
- actionMarker=false;PlayActionSound(actor,cue);
- const wchar_t* clip=lit?L"dwl_lantern_off.hkx":L"dwl_lantern_on.hkx";
- if(HasClip(clip)){
+ actionMarker=false;
+ const auto& motion=motions[position];
+ const auto* clip=lit?motion.offFile:motion.onFile;
+ if(AnimSafe(actor)&&HasClip(clip)){
   actor->AddAnimationGraphEventSink(&cueListener);
   expectedMarker=cue;
-  action.waitForMarker=actor->NotifyAnimationGraph(RE::BSFixedString(lit?"DWL_LanternOff":"DWL_LanternOn"));
+  action.waitForMarker=actor->NotifyAnimationGraph(RE::BSFixedString(lit?motion.off:motion.on));
   if(!action.waitForMarker)expectedMarker=ActionCue::None;
+ }
+ if(!action.waitForMarker){
+  action.markAudio(Millis(Clock::now()));PlayActionSound(actor,cue);
  }
 }
 bool Refill(RE::PlayerCharacter* p, bool relight){
@@ -198,8 +219,12 @@ bool Refill(RE::PlayerCharacter* p, bool relight){
 bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
  if(!action.active())return false;
  if(!safe){StopAction(true);return false;}
+ const auto ms=Millis(now);
+ if(action.audioDue(ms)){
+  action.markAudio(ms);PlayActionSound(actor,action.action);
+ }
  action.marker=actionMarker.load();
- if(!action.ready(Millis(now)))return false;
+ if(!action.ready(ms))return false;
  const auto cue=action.action;
  StopAction(false);
  if(cue==ActionCue::Ignite){
@@ -237,13 +262,16 @@ void Tick(){
   return;
  }
  const bool canChange=worn&&SafeRefresh(p);
- bool equipAnim=false;
+ bool equipAnim=false;int equipPosition=0;
  {
   std::scoped_lock g(lock);
-  equipAnim=equipObserved&&worn&&!equipped;
+  equipAnim=equipObserved&&worn&&!equipped;equipPosition=state.config.position;
  }
  equipObserved=true;
- if(equipAnim&&canChange&&HasClip(L"dwl_equip.hkx"))p->NotifyAnimationGraph(RE::BSFixedString("DWL_Equip"));
+ if(equipAnim&&canChange&&AnimSafe(p)){
+  const auto& motion=motions[equipPosition];
+  if(HasClip(motion.equipFile))p->NotifyAnimationGraph(RE::BSFixedString(motion.equip));
+ }
  auto dt=std::chrono::duration_cast<std::chrono::milliseconds>(now-lastTick).count();
  if(lastTick==Clock::time_point{}||dt<0||dt>1500)dt=0;
  lastTick=now;
