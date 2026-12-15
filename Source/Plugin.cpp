@@ -260,7 +260,8 @@ void SyncLight(RE::PlayerCharacter* actor,int kind){
  nativeLightActive=nativeLight.Sync(actor,snapshot.lit&&kind>=0,snapshot.config.position,kind,
     ComputeLightSettings(snapshot.config,snapshot.fuel));
  auto* armor=kind>=0&&kind<2?Form<RE::TESObjectARMO>(armors[kind]):nullptr;
- liveFlameActive=visibleFlame.Sync(actor,snapshot.lit&&kind>=0,snapshot.config.position,kind,armor);
+ auto* addon=kind>=0&&kind<2?Form<RE::TESObjectARMA>(addons[kind]):nullptr;
+ liveFlameActive=visibleFlame.Sync(actor,snapshot.lit&&kind>=0,kind,armor,addon);
 }
 void Tick(){
  FlushSettings();

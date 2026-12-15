@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <string_view>
 #include <cstdint>
 #include "NativeLanternLight.h"
 
@@ -23,6 +24,64 @@ inline bool Load(const char* path,RE::NiPointer<RE::NiNode>& out){
 }
 }
 
+// Fit the effect to the mesh that is actually rendered as the lantern. These
+// centers are derived from the furnished wick/window and cage's bind bounds
+// for all six wear NIFs. They are not actor/world placement offsets.
+struct BodyFlameMount {
+ RE::NiNode* bone{};
+ const RE::NiTransform* drawPose{};
+ RE::NiPoint3 center{};
+ RE::BSGeometry* body{};
+};
+inline RE::BSGeometry* FindWornGeometry(RE::NiAVObject* object,std::string_view named,unsigned depth=0){
+ if(!object||depth>32)return nullptr;
+ if(auto* shape=object->AsGeometry()){
+  const auto* label=shape->name.c_str();
+  if(label){
+   const std::string_view n(label);
+   if(n==named||n.ends_with(named)||n.starts_with(named))return shape;
+  }
+  return nullptr;
+ }
+ if(auto* node=object->AsNode()){
+  for(const auto& child:node->GetChildren())
+   if(auto* shape=FindWornGeometry(child.get(),named,depth+1))return shape;
+ }
+ return nullptr;
+}
+inline BodyFlameMount MountFromBody(RE::BSGeometry* shape,float zFromBody){
+ if(!shape)return {};
+ auto* skin=shape->GetGeometryRuntimeData().skinInstance.get();
+ if(!skin||!skin->bones||!skin->bones[0]||!skin->skinData||skin->skinData->bones!=1||!skin->skinData->boneData)return {};
+ auto* bone=skin->bones[0]->AsNode();
+ if(!bone)return {};
+ auto mark=shape->GetModelData().modelBound.center;
+ mark.z+=zFromBody;
+ const auto local=skin->skinData->boneData[0].skinToBone*mark;
+ if(!std::isfinite(local.x)||!std::isfinite(local.y)||!std::isfinite(local.z))return {};
+ const auto* draw=skin->boneWorldTransforms?skin->boneWorldTransforms[0]:nullptr;
+ return {bone,draw?draw:&bone->world,local,shape};
+}
+inline BodyFlameMount FindLanternBodyMount(RE::NiAVObject* scope,int kind){
+ if(kind==1)return MountFromBody(FindWornGeometry(scope,"DWL_Nordic_Body"),-1.5838f);
+ if(kind!=0)return {};
+ if(auto m=MountFromBody(FindWornGeometry(scope,"DWL_Test_Wick"),1.8200f);m.bone)return m;
+ return MountFromBody(FindWornGeometry(scope,"DWL_Test_GlassShell"),-1.4350f);
+}
+inline BodyFlameMount ResolveWornFlameMount(RE::PlayerCharacter* actor,int kind,RE::TESObjectARMO* armor,RE::TESObjectARMA* addon){
+ if(!actor)return {};
+ if(const auto& biped=actor->GetBiped(false);biped){
+  for(const auto& part:biped->objects){
+   if(!part.partClone||!((armor&&part.item==armor)||(addon&&part.addon==addon)))continue;
+   if(auto m=FindLanternBodyMount(part.partClone.get(),kind);m.bone)return m;
+  }
+ }
+ // Some skeleton replacers nest the equipment below the root but don't populate
+ // partClone. This still requires the exact skinned body; never use root offsets
+ // or an independently named bone to place the visible flame.
+ return FindLanternBodyMount(actor->Get3D(false),kind);
+}
+
 // A visual-only, unskinned flame. No forms, magic effect, spawned item, DLL hooks
 // or game saves. It is a separate scene object and cannot gate the point light.
 class VisibleLanternFlame {
@@ -30,44 +89,21 @@ class VisibleLanternFlame {
  std::array<RE::NiPointer<RE::NiNode>,2> meshCache;
  RE::NiPointer<RE::NiNode> instance;
  RE::NiPointer<RE::NiNode> anchor;
- RE::NiPointer<RE::BSGeometry> baked;
+ RE::NiTransform authored{};
  int variant{-1};
  Clock::time_point retry{};
- Clock::time_point started{};
- void RestoreBaked(){
-  if(baked)baked->SetAppCulled(false);
-  baked.reset();
- }
+
  public:
  void Clear(){
-  RestoreBaked();
   if(instance){
    instance->SetAppCulled(true);
    if(instance->parent)instance->parent->DetachChild(instance.get());
   }
   instance.reset();anchor.reset();variant=-1;retry={};
  }
- bool Sync(RE::PlayerCharacter* actor,bool on,int position,int kind,RE::TESObjectARMO* armor){
+ bool Sync(RE::PlayerCharacter* actor,bool on,int kind,RE::TESObjectARMO* armor,RE::TESObjectARMA* addon){
   if(!on||!actor||kind<0||kind>1){Clear();return false;}
-  auto* root=actor->Get3D(false);
-  if(!root){Clear();return false;}
-  auto mount=ResolveFlameMount(root,kind,position);
-  auto* fallbackFlame=FindFlameVisual(root,kind);
-  // The Biped slot is authoritative even when the armor mesh is not
-  // traversable by name from the actor root in some skeleton replacers.
-  if(armor){
-   if(const auto& biped=actor->GetBiped(false);biped){
-    for(const auto& part:biped->objects){
-     if(part.item!=armor||!part.partClone)continue;
-     if(auto* embedded=FindFlameVisual(part.partClone.get(),kind))fallbackFlame=embedded;
-     if(const auto precise=FindFlameMount(part.partClone.get(),kind);precise.bone){
-      const auto expected=mount.bone?mount.bone->world*mount.center:root->world.translate;
-      if(PlausibleFlameMount(precise,expected))mount=precise;
-     }
-     break;
-    }
-   }
-  }
+  const auto mount=ResolveWornFlameMount(actor,kind,armor,addon);
   if(!mount.bone){Clear();return false;}
   const auto now=Clock::now();
   if(instance&&(variant!=kind||instance->parent!=mount.bone||anchor.get()!=mount.bone))Clear();
@@ -82,29 +118,20 @@ class VisibleLanternFlame {
    auto* node=copy?copy->AsNode():nullptr;
    if(!node||node==src.get())return false;
    node->SetAppCulled(false);
-   node->local.translate=mount.center;
+   authored=node->local;
    mount.bone->AttachChild(node,true);
    if(node->parent!=mount.bone)return false;
-   instance.reset(node);anchor.reset(mount.bone);variant=kind;started=now;
+   instance.reset(node);anchor.reset(mount.bone);variant=kind;
   }
-
-  const float seconds=std::chrono::duration<float>(now-started).count();
-  const float sway=std::sin(seconds*17.f);
-  // The core sits above the wick; only a small pulse and a slight lean.
-  const float scale=1.f+.055f*sway+.025f*std::sin(seconds*28.f+.7f);
-  instance->local.translate=mount.center;
-  instance->local.translate.x+=.10f*std::sin(seconds*12.f);
-  instance->local.scale=scale;
-  instance->world=mount.bone->world*instance->local;
+  // Align with the exact pose the rendered cage uses, including the live
+  // FSMP matrix (which may be different from the animation node's transform).
+  RE::NiTransform fitted{};
+  fitted.translate=mount.center;
+  const auto desired=*mount.drawPose*fitted*authored;
+  instance->local=mount.bone->world.Invert()*desired;
+  instance->world=desired;
   RE::NiUpdateData params{};
   instance->Update(params);
-  if(baked.get()!=fallbackFlame){
-   RestoreBaked();
-   baked.reset(fallbackFlame);
-  }
-  // Old baked flame is a fallback if live instantiation is unavailable.
-  // Hide it only after the separate effect is actually attached.
-  if(baked)baked->SetAppCulled(true);
   return true;
  }
 };
