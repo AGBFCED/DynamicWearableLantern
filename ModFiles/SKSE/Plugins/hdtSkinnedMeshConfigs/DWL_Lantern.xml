@@ -3,11 +3,12 @@
   <!-- Kinematic ring; everything below this pivot is a single rigid pendulum. -->
   <bone name="DWL_SMP_Anchor"><mass>0</mass></bone>
   <bone name="DWL_SMP_Swing">
+    <!-- Slightly lower center of mass and more pitch/roll inertia; keep the previous motion limits. -->
     <mass>0.45</mass>
-    <inertia x="1" y="1" z="1"/>
-    <centerOfMassTransform><origin x="0" y="0" z="-13"/></centerOfMassTransform>
+    <inertia x="1.7" y="1.7" z="1"/>
+    <centerOfMassTransform><origin x="0" y="0" z="-14.5"/></centerOfMassTransform>
     <linearDamping>0.65</linearDamping>
-    <angularDamping>0.88</angularDamping>
+    <angularDamping>0.90</angularDamping>
     <wind-factor>0</wind-factor>
     <shape type="box"><halfExtend x="3.5" y="3.5" z="7.5"/><margin>0.05</margin></shape>
   </bone>

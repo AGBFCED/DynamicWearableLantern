@@ -11,13 +11,14 @@
 #include <cstdint>
 #include <cstring>
 #include "State.h"
+#include "LanternCue.h"
 #include "NativeLanternLight.h"
 #include "SKSEMenuFramework.h"
 
 namespace {
 using namespace dwl;
 constexpr auto plugin="DynamicWearableLantern.esp";
-constexpr RE::FormID armorLocal=0x801, addonLocal=0x800, oilLocal=0x80C;
+constexpr RE::FormID armorLocal=0x801, addonLocal=0x800, oilLocal=0x80C, igniteSoundLocal=0x80E, snuffSoundLocal=0x80F;
 std::mutex lock,settingsIO;
 Session state;
 NativeLanternLight nativeLight;
@@ -27,7 +28,12 @@ std::wstring ini;
 std::atomic_bool ready{false}, menuOpen{false}, pending{false}, needsRefresh{false}, sinkReady{false};
 std::atomic_uint64_t generation{0};
 using Clock=std::chrono::steady_clock;
-std::atomic_bool queued{false}, refillRequested{false};
+std::atomic_bool queued{false}, refillRequested{false}, actionPending{false}, actionMarker{false};
+std::atomic<ActionCue> expectedMarker{ActionCue::None};
+std::atomic_uint timerPulse{0};
+LanternCue action;
+RE::BSSoundHandle playingSound;
+bool equipObserved=false;
 HANDLE tickTimer=nullptr;
 Clock::time_point settingsDue{};
 std::uint64_t configRevision=0;
@@ -122,10 +128,92 @@ bool ConsumeOil(RE::PlayerCharacter* p){
  return count()<before;
 }
 void RevealHud(Clock::time_point now){hudUntil=now+std::chrono::seconds(state.config.hudSeconds);} // lock held
+std::int64_t Millis(Clock::time_point now){
+ return std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+}
+bool HasClip(const wchar_t* file){
+ std::error_code ec;
+ const auto path=std::filesystem::path(L"Data/meshes/actors/character/animations/DWL")/file;
+ return std::filesystem::is_regular_file(path,ec);
+}
+class CueListener final:public RE::BSTEventSink<RE::BSAnimationGraphEvent>{
+ public:
+ RE::BSEventNotifyControl ProcessEvent(const RE::BSAnimationGraphEvent* e,RE::BSTEventSource<RE::BSAnimationGraphEvent>*) override{
+  if(!e||e->holder!=RE::PlayerCharacter::GetSingleton())return RE::BSEventNotifyControl::kContinue;
+  const auto expected=expectedMarker.load();
+  const std::string_view tag=e->tag.c_str();
+  if((expected==ActionCue::Ignite&&tag=="DWL_LanternOnCue")||
+     (expected==ActionCue::Snuff&&tag=="DWL_LanternOffCue"))actionMarker=true;
+  return RE::BSEventNotifyControl::kContinue;
+ }
+};
+CueListener cueListener;
+void StopAction(bool interrupt){
+ expectedMarker=ActionCue::None;
+ actionMarker=false;actionPending=false;action.cancel();
+ if(interrupt&&playingSound.IsValid())playingSound.FadeOutAndRelease(45);
+ playingSound=RE::BSSoundHandle{};
+}
+void PlayActionSound(RE::PlayerCharacter* actor,ActionCue cue){
+ auto* data=RE::TESDataHandler::GetSingleton();
+ auto* audio=RE::BSAudioManager::GetSingleton();
+ if(!data||!audio)return;
+ auto* snd=data->LookupForm<RE::BGSSoundDescriptorForm>(
+  cue==ActionCue::Ignite?igniteSoundLocal:snuffSoundLocal,plugin);
+ if(!snd||!audio->BuildSoundDataFromDescriptor(playingSound,snd))return;
+ playingSound.SetPosition(actor->GetPosition());
+ if(auto* root=actor->Get3D(false))playingSound.SetObjectToFollow(root);
+ playingSound.Play();
+}
+void RequestAction(RE::PlayerCharacter* actor){
+ if(action.active())return;
+ bool lit,empty,autoRefill;
+ {std::scoped_lock g(lock);lit=state.lit;empty=!state.fuel;autoRefill=state.config.autoRefill;}
+ if(!lit&&empty&&!autoRefill){Status("Lantern is empty. Refill it with Lantern Oil.");return;}
+ if(!lit&&empty){
+  auto* data=RE::TESDataHandler::GetSingleton();
+  auto* oil=data?data->LookupForm<RE::TESObjectMISC>(oilLocal,plugin):nullptr;
+  if(!oil){Status("Lantern Oil form missing.");return;}
+  const auto inventory=actor->GetInventoryCounts([&](RE::TESBoundObject& item){return &item==oil;});
+  const auto it=inventory.find(oil);
+  if(it==inventory.end()||it->second<=0){Status("No Lantern Oil in inventory.");return;}
+ }
+ const auto cue=lit?ActionCue::Snuff:ActionCue::Ignite;
+ action.begin(cue,Millis(Clock::now()));actionPending=true;
+ actionMarker=false;PlayActionSound(actor,cue);
+ const wchar_t* clip=lit?L"dwl_lantern_off.hkx":L"dwl_lantern_on.hkx";
+ if(HasClip(clip)){
+  actor->AddAnimationGraphEventSink(&cueListener);
+  expectedMarker=cue;
+  action.waitForMarker=actor->NotifyAnimationGraph(RE::BSFixedString(lit?"DWL_LanternOff":"DWL_LanternOn"));
+  if(!action.waitForMarker)expectedMarker=ActionCue::None;
+ }
+}
 bool Refill(RE::PlayerCharacter* p, bool relight){
  if(!ConsumeOil(p)){Status("No Lantern Oil in inventory.");return false;}
  {std::scoped_lock g(lock);state.Refill();if(relight)state.lit=true;RevealHud(Clock::now());}
  Status("Refilled with 1 Lantern Oil.");
+ return true;
+}
+bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
+ if(!action.active())return false;
+ if(!safe){StopAction(true);return false;}
+ action.marker=actionMarker.load();
+ if(!action.ready(Millis(now)))return false;
+ const auto cue=action.action;
+ StopAction(false);
+ if(cue==ActionCue::Ignite){
+  bool empty,autoRefill;
+  {std::scoped_lock g(lock);empty=!state.fuel;autoRefill=state.config.autoRefill;}
+  if(empty&&(!autoRefill||!Refill(actor,false))){Status("Lantern is empty. Refill it with Lantern Oil.");return false;}
+ }
+ {
+  std::scoped_lock g(lock);
+  const bool on=cue==ActionCue::Ignite;
+  if(state.lit==on)return false;
+  state.lit=on;RevealHud(now);
+ }
+ lastTick=now;wasBurning=false;
  return true;
 }
 void SyncLight(RE::PlayerCharacter* actor,bool worn){
@@ -140,6 +228,7 @@ void Tick(){
  const bool playable=p&&p->Get3D(false)&&!p->IsDead()&&!Paused()&&!menuOpen.load();
  const bool worn=playable&&Worn(p,Armor());
  if(!playable){
+  if(action.active())StopAction(true);
   auto* ui=RE::UI::GetSingleton();
   if(!p||!p->Get3D(false)||p->IsDead()||!ui||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")){
    nativeLight.Clear();nativeLightActive=false;
@@ -148,6 +237,13 @@ void Tick(){
   return;
  }
  const bool canChange=worn&&SafeRefresh(p);
+ bool equipAnim=false;
+ {
+  std::scoped_lock g(lock);
+  equipAnim=equipObserved&&worn&&!equipped;
+ }
+ equipObserved=true;
+ if(equipAnim&&canChange&&HasClip(L"dwl_equip.hkx"))p->NotifyAnimationGraph(RE::BSFixedString("DWL_Equip"));
  auto dt=std::chrono::duration_cast<std::chrono::milliseconds>(now-lastTick).count();
  if(lastTick==Clock::time_point{}||dt<0||dt>1500)dt=0;
  lastTick=now;
@@ -173,11 +269,15 @@ void Tick(){
   Status("Lantern out of fuel.");changed=true;
  }
  {std::scoped_lock g(lock);wasBurning=canChange&&state.lit;}
+ if(empty&&action.action==ActionCue::Snuff)StopAction(false);
+ if(AdvanceAction(p,canChange,now))changed=true;
  if(changed||pending.load()||needsRefresh.load())Apply();
  SyncLight(p,worn);
 }
 VOID CALLBACK Timer(PVOID,BOOLEAN){
- if(!ready.load()||queued.exchange(true))return;
+ if(!ready.load())return;
+ if(!actionPending.load()&&timerPulse.fetch_add(1)%5!=0)return;
+ if(queued.exchange(true))return;
  const auto token=generation.load();
  SKSE::GetTaskInterface()->AddTask([token]{
   if(token==generation.load()&&ready.load())Tick();
@@ -194,11 +294,8 @@ void Queue(bool toggle=false,bool force=false){
      if(Paused()||menuOpen.load())return;
      if(!Worn(p,a)){Status("Equip the DWL lantern first.");return;}
      if(!SafeRefresh(p)){Status("Cannot toggle during combat, swimming, riding or unloaded 3D in this test.");return;}
-     bool empty,autoRefill;
-     {std::scoped_lock g(lock);empty=!state.fuel;autoRefill=state.config.autoRefill;}
-     if(empty&&(!autoRefill||!Refill(p,false))){Status("Lantern is empty. Refill it with Lantern Oil.");return;}
-     {std::scoped_lock g(lock);if(state.Toggle(true))RevealHud(Clock::now());}
-     lastTick=Clock::now();wasBurning=false;
+     RequestAction(p);
+     return;
    }
    Apply(force);
  });
@@ -298,12 +395,15 @@ void __stdcall Render(){
 }
 void __stdcall DrawHud(){
  using namespace ImGuiMCP;
- Session view;const bool preview=menuOpen.load()&&previewHud.load();
+ Session view;float opacity=1.0f;const bool preview=menuOpen.load()&&previewHud.load();
  {
   std::scoped_lock g(lock);
   if(!preview&&(menuOpen.load()||!ready.load()||!ShowHud(state.config,equipped,hudPlayable,Clock::now()<hudUntil)))return;
   view=state;
+  if(!preview&&view.config.hudMode==EventOnly)opacity=EventOpacity(
+   std::chrono::duration_cast<std::chrono::milliseconds>(hudUntil-Clock::now()).count());
  }
+ if(opacity<=0.0f)return;
  if(!preview&&SKSEMenuFramework::IsAnyBlockingWindowOpened())return;
  auto* io=GetIO();
  auto* draw=GetForegroundDrawList();
@@ -312,15 +412,16 @@ void __stdcall DrawHud(){
  const auto anchor=HudAnchor(io->DisplaySize.x,io->DisplaySize.y,190.0f*scale,42.0f*scale,view.config);
  const auto xy=[=](float x,float offset){return ImVec2(anchor.x+(x-22.0f)*scale,anchor.y+offset*scale);};
  const float fraction=static_cast<float>(view.fuel)/Capacity(view.config);
- ImDrawListManager::AddRectFilled(draw,xy(22,0),xy(212,42),IM_COL32(12,14,18,208),5.0f,0);
- ImDrawListManager::AddRectFilled(draw,xy(32,26),xy(202,32),IM_COL32(70,72,76,255),2.0f,0);
+ const auto color=[opacity](int r,int g,int b,int a){return IM_COL32(r,g,b,static_cast<unsigned>(a*opacity));};
+ ImDrawListManager::AddRectFilled(draw,xy(22,0),xy(212,42),color(12,14,18,208),5.0f,0);
+ ImDrawListManager::AddRectFilled(draw,xy(32,26),xy(202,32),color(70,72,76,255),2.0f,0);
  if(fraction>0.0f)
   ImDrawListManager::AddRectFilled(draw,xy(32,26),xy(32+170*fraction,32),
-    fraction<0.2f?IM_COL32(225,102,72,255):IM_COL32(230,182,94,255),2.0f,0);
+    fraction<0.2f?color(225,102,72,255):color(230,182,94,255),2.0f,0);
  char label[32];
  if(preview)std::snprintf(label,sizeof(label),"Lantern HUD preview");
  else std::snprintf(label,sizeof(label),"Lantern %s  %u%%",view.lit?"ON":"OFF",FuelPercent(view.fuel,view.config));
- ImDrawListManager::AddText(draw,xy(32,5),IM_COL32(245,237,219,255),label);
+ ImDrawListManager::AddText(draw,xy(32,5),color(245,237,219,255),label);
 }
 void RegisterMenu(){
  if(!SKSEMenuFramework::IsInstalled()||!GetMenuFrameworkModule())return;
@@ -340,6 +441,7 @@ void RegisterMenu(){
 }
 void ResetTransient(){
  FlushSettings(true);previewHud=false;
+ StopAction(true);equipObserved=false;
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
  nativeLight.Clear();nativeLightActive=false;
  std::scoped_lock g(lock);
@@ -390,7 +492,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse){
  auto* m=SKSE::GetMessagingInterface();
  auto* serialization=SKSE::GetSerializationInterface();
  if(!m||!SKSE::GetTaskInterface()||!serialization)return false;
- if(!CreateTimerQueueTimer(&tickTimer,nullptr,Timer,nullptr,250,250,WT_EXECUTEDEFAULT))return false;
+ if(!CreateTimerQueueTimer(&tickTimer,nullptr,Timer,nullptr,50,50,WT_EXECUTEDEFAULT))return false;
  if(!m->RegisterListener(Message)){DeleteTimerQueueTimer(nullptr,tickTimer,INVALID_HANDLE_VALUE);return false;}
  serialization->SetUniqueID(kSerializationID);
  serialization->SetSaveCallback(Save);
