@@ -290,23 +290,27 @@ bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
 }
 bool SyncFlame(RE::PlayerCharacter* actor,int kind,bool on){
  if(!actor)return false;
- static const RE::BSFixedString iron("DWL_Test_DWL_FlameVisual");
- static const RE::BSFixedString nordic("DWL_Nordic_FlameVisual");
  auto* third=actor->Get3D(false);
  auto* first=actor->Get3D(true);
  bool found=false;
  for(auto* root:{third,first==third?nullptr:first}){
   if(!root)continue;
-  if(auto* node=root->GetObjectByName(iron)){node->SetAppCulled(!on||kind!=0);found|=kind==0;}
-  if(auto* node=root->GetObjectByName(nordic)){node->SetAppCulled(!on||kind!=1);found|=kind==1;}
+  for(int k=0;k<2;++k){
+   // Toggle only the skinned flame, never the lantern or its skeleton.
+   if(auto* flame=FindFlameVisual(root,k)){
+    flame->SetAppCulled(!on||kind!=k);
+    found|=kind==k;
+   }
+  }
  }
  return found;
 }
 bool SyncLight(RE::PlayerCharacter* actor,int kind){
  Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
+ const bool found=SyncFlame(actor,kind,snapshot.lit);
  nativeLightActive=nativeLight.Sync(actor,snapshot.lit&&kind>=0,snapshot.config.position,kind,
     ComputeLightSettings(snapshot.config,snapshot.fuel));
- return SyncFlame(actor,kind,snapshot.lit);
+ return found;
 }
 void Tick(){
  FlushSettings();
@@ -386,7 +390,7 @@ void Tick(){
 }
 VOID CALLBACK Timer(PVOID,BOOLEAN){
  if(!ready.load())return;
- if(!actionPending.load()&&!oarMotionActive.load()&&timerPulse.fetch_add(1)%5!=0)return;
+ if(!actionPending.load()&&!oarMotionActive.load()&&!nativeLightActive.load()&&timerPulse.fetch_add(1)%5!=0)return;
  if(queued.exchange(true))return;
  const auto token=generation.load();
  SKSE::GetTaskInterface()->AddTask([token]{

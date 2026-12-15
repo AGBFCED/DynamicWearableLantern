@@ -9,15 +9,29 @@
 #include <cstdint>
 
 namespace dwl {
-struct LightOffset {float x,y,z;};
-// Exported bind-pose flame centers in the three shipped ON models.
-inline constexpr std::array<LightOffset,3> kModelFlame{{
- {16.164f,-9.882f,62.681f}, {14.884f,9.100f,62.681f}, {-14.884f,9.100f,62.681f}
-}};
-inline constexpr std::array<LightOffset,3> kSwingFlame{{
- {0.0f,0.0f,-12.635f},{0.0f,0.0f,-12.635f},{0.0f,0.0f,-12.635f}
-}};
-#include "NordicFlame.inc"
+// The flame is skinned only to the lantern's swing bone. Use the mesh's
+// skin instance rather than a global bone name: SMP may replace/rename it.
+inline RE::BSGeometry* FindFlameVisual(RE::NiAVObject* root,int kind){
+ if(!root||kind<0||kind>1)return nullptr;
+ static const RE::BSFixedString iron("DWL_Test_DWL_FlameVisual");
+ static const RE::BSFixedString nordic("DWL_Nordic_FlameVisual");
+ if(auto* object=root->GetObjectByName(kind==1?nordic:iron))return object->AsGeometry();
+ return nullptr;
+}
+
+struct FlameMount {RE::NiNode* bone{};RE::NiPoint3 center{};};
+inline FlameMount FindFlameMount(RE::NiAVObject* root,int kind){
+ auto* flame=FindFlameVisual(root,kind);
+ if(!flame)return {};
+ auto* skin=flame->GetGeometryRuntimeData().skinInstance.get();
+ if(!skin||!skin->bones||!skin->skinData||skin->skinData->bones!=1||!skin->skinData->boneData)return {};
+ auto* bone=skin->bones[0]?skin->bones[0]->AsNode():nullptr;
+ if(!bone)return {};
+ // Convert the fitted flame center from mesh space to the same bone-local
+ // coordinates used by the renderer. No actor-origin or fixed XY fallback.
+ const auto center=skin->skinData->boneData[0].skinToBone*flame->GetModelData().modelBound.center;
+ return {bone,center};
+}
 
 // This bridge is called only behind the exact Skyrim SE 1.5.97 loader gate.
 // Engine signatures + Address Library IDs: maintained alandtse CommonLibSSE-NG,
@@ -104,19 +118,19 @@ public:
   auto* world=render::MainShadowScene();
   if(!world){Clear();return false;}
 
-  auto* socket=root->AsNode();
-  auto offset=kModelFlame[pos];
-  static const RE::BSFixedString swingName("DWL_SMP_Swing");
-  static const RE::BSFixedString nordicSwingName("DWL_Nordic_SMP_Swing");
-  if(auto* object=root->GetObjectByName(kind==1?nordicSwingName:swingName)){
-   if(auto* swing=object->AsNode()){
-    socket=swing;
-    offset=(kind==1?kNordicSwingFlame:kSwingFlame)[pos];
-   }
-  }
+  // Do not light the actor root while equipment is changing or its 3D
+  // is unavailable. The next game task tries the current equipment again.
+  const auto mount=FindFlameMount(root,kind);
+  auto* socket=mount.bone;
   if(!socket){Clear();return false;}
   const auto cellID=parentCell->GetFormID();
-  if(handle&&point&&point->parent==socket&&anchor.get()==socket&&scene==world&&preset==pos&&lanternKind==kind&&cell==cellID){UpdateTuning(tuning);return true;}
+  if(handle&&point&&point->parent==socket&&anchor.get()==socket&&scene==world&&preset==pos&&lanternKind==kind&&cell==cellID){
+   // Refresh from the equipment's actual world transform as well as inheriting
+   // parent updates, including when SMP moves the wearing model.
+   point->local.translate=mount.center;
+   point->world=socket->world*point->local;
+   UpdateTuning(tuning);return true;
+  }
 
   Clear();
   RE::NiPointer<RE::NiPointLight> next(render::NewPoint());
@@ -125,11 +139,10 @@ public:
   auto& data=next->GetLightRuntimeData();
   data.ambient=RE::NiColor{0.0f,0.0f,0.0f};
   data.diffuse=RE::NiColor{1.0f,0.72f,0.39f};
-  constexpr float radius=380.0f;
-  data.radius=RE::NiPoint3{radius,radius,0.0f};
-  data.fade=1.35f;
-  render::SetAttenuation(next.get(),radius);
-  next->local.translate=RE::NiPoint3{offset.x,offset.y,offset.z};
+  data.radius=RE::NiPoint3{tuning.radius,tuning.radius,0.0f};
+  data.fade=tuning.brightness;
+  render::SetAttenuation(next.get(),tuning.radius);
+  next->local.translate=mount.center;
   socket->AttachChild(next.get(),true);
   next->world=socket->world*next->local;
   RE::NiPointer<RE::BSLight> registration(render::Register(world,next.get()));
