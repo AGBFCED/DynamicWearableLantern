@@ -12,6 +12,7 @@
 #include <cstring>
 #include "State.h"
 #include "LanternCue.h"
+#include "OarLanternMotion.h"
 #include "NativeLanternLight.h"
 #include "SKSEMenuFramework.h"
 
@@ -30,6 +31,9 @@ std::atomic_uint64_t generation{0};
 using Clock=std::chrono::steady_clock;
 std::atomic_bool queued{false}, refillRequested{false}, actionPending{false}, actionMarker{false};
 std::atomic<ActionCue> expectedMarker{ActionCue::None};
+std::atomic_bool oarMotionActive{false},oarIdleEnded{false};
+Clock::time_point oarStarted{},oarDeadline{};
+bool deferredToggle=false;
 std::atomic_uint timerPulse{0};
 LanternCue action;
 RE::BSSoundHandle playingSound;
@@ -131,21 +135,25 @@ void RevealHud(Clock::time_point now){hudUntil=now+std::chrono::seconds(state.co
 std::int64_t Millis(Clock::time_point now){
  return std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
 }
-bool HasClip(const wchar_t* file){
- std::error_code ec;
- const auto path=std::filesystem::path(L"Data/meshes/actors/character/animations/DWL")/file;
- return std::filesystem::is_regular_file(path,ec);
+bool OarLoaded(){return GetModuleHandleW(L"OpenAnimationReplacer.dll")!=nullptr;}
+RE::TESGlobal* MotionSelector(){
+ auto* data=RE::TESDataHandler::GetSingleton();
+ return data?data->LookupForm<RE::TESGlobal>(kOarSelectorLocal,plugin):nullptr;
 }
-struct MotionFiles {
- const wchar_t* equipFile;const char* equip;
- const wchar_t* onFile;const char* on;
- const wchar_t* offFile;const char* off;
-};
-inline constexpr MotionFiles motions[]={
- {L"dwl_equip.hkx","DWL_Equip",L"dwl_lantern_on.hkx","DWL_LanternOn",L"dwl_lantern_off.hkx","DWL_LanternOff"},
- {L"dwl_equip_fr.hkx","DWL_EquipFR",L"dwl_lantern_on_fr.hkx","DWL_LanternOnFR",L"dwl_lantern_off_fr.hkx","DWL_LanternOffFR"},
- {L"dwl_equip_fl.hkx","DWL_EquipFL",L"dwl_lantern_on_fl.hkx","DWL_LanternOnFL",L"dwl_lantern_off_fl.hkx","DWL_LanternOffFL"}
-};
+void ClearOarMotion(bool force=false){
+ if(force||oarMotionActive.exchange(false)){
+  if(auto* global=MotionSelector())global->value=0.0f;
+ }
+ oarMotionActive=false;oarIdleEnded=false;
+}
+bool HasOarReplacement(int id){
+ if(id<1||id>9||!OarLoaded())return false;
+ std::error_code ec;
+ auto path=std::filesystem::path(L"Data/meshes/actors/character/animations/OpenAnimationReplacer/DynamicWearableLantern")/
+  kOarFolders[id-1];
+ return std::filesystem::is_regular_file(path/L"config.json",ec)&&
+  std::filesystem::is_regular_file(path/L"IdleWipeBrow.hkx",ec);
+}
 bool AnimSafe(RE::PlayerCharacter* actor){
  if(!actor||actor->IsWeaponDrawn()||actor->IsSprinting())return false;
  auto* camera=RE::PlayerCamera::GetSingleton();
@@ -159,16 +167,34 @@ class CueListener final:public RE::BSTEventSink<RE::BSAnimationGraphEvent>{
   if(!e||e->holder!=RE::PlayerCharacter::GetSingleton())return RE::BSEventNotifyControl::kContinue;
   const auto expected=expectedMarker.load();
   const std::string_view tag=e->tag.c_str();
-  if((expected==ActionCue::Ignite&&tag=="DWL_LanternOnCue")||
-     (expected==ActionCue::Snuff&&tag=="DWL_LanternOffCue"))actionMarker=true;
+  if(!oarMotionActive.load())return RE::BSEventNotifyControl::kContinue;
+  const std::string_view payload=e->payload.c_str();
+  if(tag=="IdleStop")oarIdleEnded=true;
+  if(tag=="OAR"&&((expected==ActionCue::Ignite&&payload=="DWL_LanternOnCue")||
+     (expected==ActionCue::Snuff&&payload=="DWL_LanternOffCue")))actionMarker=true;
   return RE::BSEventNotifyControl::kContinue;
  }
 };
 CueListener cueListener;
+bool StartOarMotion(RE::PlayerCharacter* actor,int position,MotionVerb verb){
+ const auto id=OarMotionID(position,verb);
+ if(oarMotionActive.load()||!AnimSafe(actor)||!HasOarReplacement(id))return false;
+ auto* global=MotionSelector();
+ if(!global)return false;
+ actor->AddAnimationGraphEventSink(&cueListener);
+ oarIdleEnded=false;oarMotionActive=true;oarStarted=Clock::now();
+ oarDeadline=oarStarted+std::chrono::milliseconds(MotionLeaseMs(verb));
+ global->value=static_cast<float>(id);
+ if(actor->NotifyAnimationGraph(RE::BSFixedString(kHostIdle)))return true;
+ ClearOarMotion();return false;
+}
 void StopAction(bool interrupt){
  expectedMarker=ActionCue::None;
  actionMarker=false;actionPending=false;action.cancel();
- if(interrupt&&playingSound.IsValid())playingSound.FadeOutAndRelease(45);
+ if(interrupt){
+  ClearOarMotion();deferredToggle=false;
+  if(playingSound.IsValid())playingSound.FadeOutAndRelease(45);
+ }
  playingSound=RE::BSSoundHandle{};
 }
 void PlayActionSound(RE::PlayerCharacter* actor,ActionCue cue){
@@ -184,6 +210,7 @@ void PlayActionSound(RE::PlayerCharacter* actor,ActionCue cue){
 }
 void RequestAction(RE::PlayerCharacter* actor){
  if(action.active())return;
+ if(oarMotionActive.load()){deferredToggle=true;return;}
  bool lit,empty,autoRefill;int position;
  {std::scoped_lock g(lock);lit=state.lit;empty=!state.fuel;autoRefill=state.config.autoRefill;position=state.config.position;}
  if(!lit&&empty&&!autoRefill){Status("Lantern is empty. Refill it with Lantern Oil.");return;}
@@ -198,14 +225,9 @@ void RequestAction(RE::PlayerCharacter* actor){
  const auto cue=lit?ActionCue::Snuff:ActionCue::Ignite;
  action.begin(cue,Millis(Clock::now()));actionPending=true;
  actionMarker=false;
- const auto& motion=motions[position];
- const auto* clip=lit?motion.offFile:motion.onFile;
- if(AnimSafe(actor)&&HasClip(clip)){
-  actor->AddAnimationGraphEventSink(&cueListener);
-  expectedMarker=cue;
-  action.waitForMarker=actor->NotifyAnimationGraph(RE::BSFixedString(lit?motion.off:motion.on));
-  if(!action.waitForMarker)expectedMarker=ActionCue::None;
- }
+ expectedMarker=cue;
+ action.waitForMarker=StartOarMotion(actor,position,lit?MotionVerb::Snuff:MotionVerb::Ignite);
+ if(!action.waitForMarker)expectedMarker=ActionCue::None;
  if(!action.waitForMarker){
   action.markAudio(Millis(Clock::now()));PlayActionSound(actor,cue);
  }
@@ -223,7 +245,7 @@ bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
  if(action.audioDue(ms)){
   action.markAudio(ms);PlayActionSound(actor,action.action);
  }
- action.marker=actionMarker.load();
+ action.marker=actionMarker.load()||oarIdleEnded.load();
  if(!action.ready(ms))return false;
  const auto cue=action.action;
  StopAction(false);
@@ -254,6 +276,7 @@ void Tick(){
  const bool worn=playable&&Worn(p,Armor());
  if(!playable){
   if(action.active())StopAction(true);
+  ClearOarMotion();deferredToggle=false;
   auto* ui=RE::UI::GetSingleton();
   if(!p||!p->Get3D(false)||p->IsDead()||!ui||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")){
    nativeLight.Clear();nativeLightActive=false;
@@ -268,10 +291,8 @@ void Tick(){
   equipAnim=equipObserved&&worn&&!equipped;equipPosition=state.config.position;
  }
  equipObserved=true;
- if(equipAnim&&canChange&&AnimSafe(p)){
-  const auto& motion=motions[equipPosition];
-  if(HasClip(motion.equipFile))p->NotifyAnimationGraph(RE::BSFixedString(motion.equip));
- }
+ if(equipAnim&&canChange)StartOarMotion(p,equipPosition,MotionVerb::Equip);
+ if(!worn){ClearOarMotion();deferredToggle=false;}
  auto dt=std::chrono::duration_cast<std::chrono::milliseconds>(now-lastTick).count();
  if(lastTick==Clock::time_point{}||dt<0||dt>1500)dt=0;
  lastTick=now;
@@ -299,12 +320,17 @@ void Tick(){
  {std::scoped_lock g(lock);wasBurning=canChange&&state.lit;}
  if(empty&&action.action==ActionCue::Snuff)StopAction(false);
  if(AdvanceAction(p,canChange,now))changed=true;
+ if(oarMotionActive.load()&&(now>=oarDeadline||
+    (oarIdleEnded.load()&&now-oarStarted>std::chrono::milliseconds(490))))ClearOarMotion();
+ if(deferredToggle&&canChange&&!action.active()&&!oarMotionActive.load()){
+  deferredToggle=false;RequestAction(p);
+ }
  if(changed||pending.load()||needsRefresh.load())Apply();
  SyncLight(p,worn);
 }
 VOID CALLBACK Timer(PVOID,BOOLEAN){
  if(!ready.load())return;
- if(!actionPending.load()&&timerPulse.fetch_add(1)%5!=0)return;
+ if(!actionPending.load()&&!oarMotionActive.load()&&timerPulse.fetch_add(1)%5!=0)return;
  if(queued.exchange(true))return;
  const auto token=generation.load();
  SKSE::GetTaskInterface()->AddTask([token]{
@@ -416,6 +442,7 @@ void __stdcall Render(){
  char meter[16];std::snprintf(meter,sizeof(meter),"%u%%",FuelPercent(active.fuel,active.config));
  ProgressBar(static_cast<float>(active.fuel)/Capacity(active.config),ImVec2(180,0),meter);
  TextUnformatted("Craft Lantern Oil at a forge from Dwarven Oil.");
+ TextUnformatted(OarLoaded()?"Open Animation Replacer loaded: third-person DWL moves enabled.":"Open Animation Replacer absent: sound and light still work, no custom motion.");
  TextUnformatted(nativeLightActive.load() ? "DWL native light: registered" : "DWL native light: idle");
  TextUnformatted(GetModuleHandleW(L"hdtSMP64.dll") ?
   "HDT-SMP DLL loaded. DWL meshes have a ring-pivot rig." :
@@ -469,7 +496,7 @@ void RegisterMenu(){
 }
 void ResetTransient(){
  FlushSettings(true);previewHud=false;
- StopAction(true);equipObserved=false;
+ StopAction(true);ClearOarMotion(true);equipObserved=false;
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
  nativeLight.Clear();nativeLightActive=false;
  std::scoped_lock g(lock);
