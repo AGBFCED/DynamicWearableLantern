@@ -43,7 +43,7 @@ inline FlameMount FindFlameMount(RE::NiAVObject* root,int kind){
 // placement offsets used in the 0.4.9 renderer, not a light on the player origin.
 struct LightOffset {float x,y,z;};
 inline constexpr std::array<LightOffset,3> kModelFlame{{
- {16.164f,-9.882f,62.681f},{14.884f,9.100f,62.681f},{-14.884f,9.100f,62.681f}
+ {16.164f,-9.882f,62.681f},{12.5981f,7.7024f,62.7505f},{-12.5981f,7.7024f,62.7505f}
 }};
 inline constexpr std::array<LightOffset,3> kSwingFlame{{
  {0.0f,0.0f,-12.635f},{0.0f,0.0f,-12.635f},{0.0f,0.0f,-12.635f}

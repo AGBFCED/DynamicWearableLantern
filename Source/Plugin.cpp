@@ -69,13 +69,19 @@ bool WriteSettings(Settings s){
  put(L"AutoRefill",s.autoRefill);put(L"HudMode",s.hudMode);put(L"HudSeconds",s.hudSeconds);put(L"HudX",s.hudX);put(L"HudY",s.hudY);put(L"LightRadius",s.lightRadius);put(L"LightBrightness",s.lightBrightness);section.push_back(L'\0');
  return WritePrivateProfileSectionW(L"Runtime",section.c_str(),ini.c_str())!=0;
 }
+void QueueMountPreview();
 void ChangeConfig(Settings draft){
  draft=Normalize(draft);
- std::scoped_lock g(lock);
- if(draft==state.config)return;
- if(draft.position!=state.config.position)pending=true;
- state.Change(draft);
- ++configRevision;settingsDirty=true;settingsDue=Clock::now()+std::chrono::milliseconds(360);
+ bool mountChanged;
+ {
+  std::scoped_lock g(lock);
+  if(draft==state.config)return;
+  mountChanged=draft.position!=state.config.position;
+  if(mountChanged)pending=true;
+  state.Change(draft);
+  ++configRevision;settingsDirty=true;settingsDue=Clock::now()+std::chrono::milliseconds(360);
+ }
+ if(mountChanged)QueueMountPreview();
 }
 void FlushSettings(bool force=false){
  std::scoped_lock io(settingsIO);
@@ -111,7 +117,8 @@ int WornLantern(RE::PlayerCharacter* player){
  return -1;
 }
 bool Paused(){auto* ui=RE::UI::GetSingleton();return !ui||ui->GameIsPaused()||ui->IsMenuOpen("Console")||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")||ui->IsMenuOpen("Dialogue Menu")||ui->IsMenuOpen("DialogueMenu");}
-bool SafeRefresh(RE::PlayerCharacter* p){return p&&p->Get3D(false)&&!p->IsDead()&&!p->IsOnMount()&&!p->IsInCombat()&&!p->IsSwimming()&&!Paused()&&!menuOpen.load();}
+bool SafeModelRefresh(RE::PlayerCharacter* p){return p&&p->Get3D(false)&&!p->IsDead()&&!p->IsOnMount()&&!p->IsInCombat()&&!p->IsSwimming()&&!Paused();}
+bool SafeRefresh(RE::PlayerCharacter* p){return SafeModelRefresh(p)&&!menuOpen.load();}
 // Prime both add-ons before the player can equip them. ON/OFF input no
 // longer invalidates cached equipment 3D or needs any armor re-equip.
 void PrimeModels(int position){
@@ -124,9 +131,10 @@ void Apply(bool force=false){
  if(!ready.load())return;
  auto* p=RE::PlayerCharacter::GetSingleton();
  const int worn=WornLantern(p);
- Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
- // Never rebuild the character while its arm gesture is still active.
- if(livearm::Active()|| (worn>=0&&!SafeRefresh(p))){pending=true;return;}
+ // An unpaused SMF overlay does not block model refresh. Real pause,
+ // unload and active arm motion do; leave the latest selection pending.
+ if(livearm::Active()||Paused()||(worn>=0&&!SafeModelRefresh(p))){pending=true;return;}
+ Session snapshot;{std::scoped_lock g(lock);snapshot=state;pending=false;}
  bool changed=false, anyForm=false;
  for(int kind=0;kind<2;++kind){
   auto* aa=Form<RE::TESObjectARMA>(addons[kind]);if(!aa)continue;
@@ -137,9 +145,8 @@ void Apply(bool force=false){
    if(!old||std::strcmp(old,path)!=0){model.SetModel(path);if(kind==worn)changed=true;}
   }
  }
- if(!anyForm){Status("DWL ESP / forms missing. Check mod installation.");pending=false;needsRefresh=false;return;}
+ if(!anyForm){Status("DWL ESP / forms missing. Check mod installation.");needsRefresh=false;return;}
  if(changed||force)needsRefresh=true;
- pending=false;
  if(worn<0){needsRefresh=false;return;}
  if(needsRefresh.load()){
    // Rebuild the model only for initial installation or a position change.
@@ -288,6 +295,15 @@ const char* EmbeddedFlameStatus(){
  default:return "DWL flame: no lantern equipped.";
  }
 }
+void PreviewMount(RE::PlayerCharacter* p,Clock::time_point now){
+ if(!SafeModelRefresh(p)||livearm::Active()||action.active())return;
+ if(pending.load()||needsRefresh.load())Apply();
+ if(!SafeModelRefresh(p))return;
+ const int kind=WornLantern(p);
+ bool lit;{std::scoped_lock g(lock);lit=kind>=0&&state.lit;}
+ UpdateEmbeddedFlame(p,kind,lit,now);
+ SyncLight(p,kind);
+}
 void Tick(){
  FlushSettings();
  auto* p=RE::PlayerCharacter::GetSingleton();
@@ -301,6 +317,9 @@ void Tick(){
   auto* ui=RE::UI::GetSingleton();
   if(!p||!p->Get3D(false)||p->IsDead()||!ui||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")){
    nativeLight.Clear();nativeLightActive=false;
+  }else if(menuOpen.load()&&SafeModelRefresh(p)){
+   // Also retry if the engine was briefly blocked or the worn 3D is rebuilding.
+   PreviewMount(p,now);
   }else if(menuOpen.load()&&nativeLight.IsRegistered()){
    Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
    nativeLight.UpdateTuning(ComputeLightSettings(snapshot.config,snapshot.fuel));
@@ -398,6 +417,14 @@ void Queue(bool toggle=false,bool force=false){
    Apply(force);
  });
 }
+void QueueMountPreview(){
+ auto* tasks=SKSE::GetTaskInterface();if(!tasks||!ready.load())return;
+ const auto token=generation.load();
+ tasks->AddTask([token]{
+  if(token!=generation.load()||!ready.load())return;
+  PreviewMount(RE::PlayerCharacter::GetSingleton(),Clock::now());
+ });
+}
 bool CaptureButton(RE::InputEvent* event){
  if(!menuOpen.load()||!event)return false;
  auto* b=event->AsButtonEvent();
@@ -482,7 +509,8 @@ void __stdcall Render(){
  if(draft!=active.config)ChangeConfig(draft);
  FlushSettings();
  if(writeFailed)TextUnformatted("INI write failed; settings still apply to this game session.");
- else TextUnformatted("Changes save automatically. Model position updates after this menu closes.");
+ else TextUnformatted("Changes save automatically. Position previews live when safe.");
+ if(pending.load())TextUnformatted("Mount update pending until the game can safely refresh equipment.");
  Separator();
  TextUnformatted(active.lit?"Requested state: ON":"Requested state: OFF");
  TextUnformatted(info.c_str());
