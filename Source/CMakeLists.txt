@@ -11,5 +11,13 @@ add_commonlibsse_plugin(DWL SOURCES Plugin.cpp)
 target_include_directories(DWL PRIVATE "${SMF_HEADER_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(DWL PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 
-# CommonLibSSE headers require their PCH, including the generated plugin metadata TU.
-target_precompile_headers(DWL PRIVATE <SKSE/Impl/PCH.h>)
+# CommonLibSSE-NG 3.5.3 emits unqualified "..."sv literals in __DWLPlugin.cpp.
+# Force-include a target-local PCH in both plugin sources and that generated TU.
+set(DWL_PCH "${CMAKE_CURRENT_BINARY_DIR}/DWLCommonLibPCH.h")
+file(CONFIGURE OUTPUT "${DWL_PCH}" CONTENT [=[
+#pragma once
+#include <SKSE/Impl/PCH.h>
+#include <string_view>
+using std::literals::string_view_literals::operator""sv;
+]=] @ONLY)
+target_precompile_headers(DWL PRIVATE "${DWL_PCH}")
