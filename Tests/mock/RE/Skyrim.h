@@ -12,9 +12,9 @@ struct NiPoint3{float x,y,z;};
 struct NiTransform{
  NiPoint3 translate{};
  float scale{1.f};
- NiPoint3 operator*(const NiPoint3& p) const{return {p.x+translate.x,p.y+translate.y,p.z+translate.z};}
- NiTransform Invert() const{return {{-translate.x,-translate.y,-translate.z}};}
- NiTransform operator*(const NiTransform& rhs) const{return {{translate.x+rhs.translate.x,translate.y+rhs.translate.y,translate.z+rhs.translate.z}};}
+ NiPoint3 operator*(const NiPoint3& p) const{return {scale*p.x+translate.x,scale*p.y+translate.y,scale*p.z+translate.z};}
+ NiTransform Invert() const{return {{-translate.x/scale,-translate.y/scale,-translate.z/scale},1.f/scale};}
+ NiTransform operator*(const NiTransform& rhs) const{return {(*this)*rhs.translate,scale*rhs.scale};}
 };
 struct NiNode;
 struct BSGeometry;
@@ -24,7 +24,7 @@ struct Main {static float QFrameAnimTime(){return 100.f;}};
 struct NiTimeController {
  enum class Flag{kManagerControlled};
  struct{bool any(Flag) const{return false;}} flags;
- NiTimeController* GetNext(){return nullptr;} void Start(float){}
+ NiTimeController* GetNext(){return nullptr;} void Start(float){} void Stop(){}
 };
 struct NiObject {
  virtual ~NiObject()=default;

@@ -29,7 +29,7 @@ std::mutex lock,settingsIO;
 Session state;
 NativeLanternLight nativeLight;
 std::atomic_bool nativeLightActive{false}, frameworkInput{false}, previewHud{false};
-enum class FlameStatus{NoLantern,Missing,OldMesh,Hidden,Shown,Blocked};
+enum class FlameStatus{NoLantern,Missing,OldMesh,Hidden,Shown,TextureOnly,Blocked};
 std::atomic<FlameStatus> flameStatus{FlameStatus::NoLantern};
 Capture capture;
 std::wstring ini;
@@ -270,21 +270,22 @@ void SyncLight(RE::PlayerCharacter* actor,int kind){
 }
 void UpdateEmbeddedFlame(RE::PlayerCharacter* actor,int kind,bool lit,Clock::time_point now){
  if(kind==lastFlameKind&&lit==lastFlameLit&&now<flameNextCheck)return;
- lastFlameKind=kind;lastFlameLit=lit;flameNextCheck=now+std::chrono::milliseconds(260);
+ lastFlameKind=kind;lastFlameLit=lit;flameNextCheck=now+std::chrono::milliseconds(lit?45:260);
  const auto result=SyncEmbeddedFlame(actor,kind,lit,
   kind>=0&&kind<2?Form<RE::TESObjectARMO>(armors[kind]):nullptr,
   kind>=0&&kind<2?Form<RE::TESObjectARMA>(addons[kind]):nullptr);
  flameStatus=kind<0?FlameStatus::NoLantern:
   !result.selected?(result.oldMeshes?FlameStatus::OldMesh:FlameStatus::Missing):
-  !lit?FlameStatus::Hidden:result.revealed?FlameStatus::Shown:FlameStatus::Blocked;
+  !lit?FlameStatus::Hidden:result.particles?FlameStatus::Shown:result.revealed?FlameStatus::TextureOnly:FlameStatus::Blocked;
 }
 const char* EmbeddedFlameStatus(){
  switch(flameStatus.load()){
- case FlameStatus::Missing:return "DWL flame: 0.5.6 mesh not found on worn lantern.";
+ case FlameStatus::Missing:return "DWL flame: 0.5.7 donor mesh not found on worn lantern.";
  case FlameStatus::OldMesh:return "DWL flame: older mesh is overriding this version.";
- case FlameStatus::Hidden:return "DWL flame: 0.5.6 mesh found, switched OFF.";
- case FlameStatus::Shown:return "DWL flame: 0.5.6 mesh found, switched ON.";
- case FlameStatus::Blocked:return "DWL flame: 0.5.6 mesh found, visibility blocked.";
+ case FlameStatus::Hidden:return "DWL flame: donor mesh found, switched OFF.";
+ case FlameStatus::Shown:return "DWL flame: embedded donor effect switched ON.";
+ case FlameStatus::TextureOnly:return "DWL flame: original atlas only; no particle mount.";
+ case FlameStatus::Blocked:return "DWL flame: donor mesh found, visibility blocked.";
  default:return "DWL flame: no lantern equipped.";
  }
 }
