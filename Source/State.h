@@ -9,6 +9,7 @@ struct Settings {
  int position=0, hotkey=38, burnMinutes=30;
  bool autoRefill=true;
  int hudMode=EventOnly, hudSeconds=5, hudX=1, hudY=94;
+ int lightRadius=380, lightBrightness=135;
  constexpr bool operator==(const Settings&) const = default;
 };
 constexpr Settings Normalize(Settings s) {
@@ -18,6 +19,7 @@ constexpr Settings Normalize(Settings s) {
  if(s.hudMode<Always||s.hudMode>Off)s.hudMode=EventOnly;
  s.hudSeconds=std::clamp(s.hudSeconds,1,30);
  s.hudX=std::clamp(s.hudX,0,100);s.hudY=std::clamp(s.hudY,0,100);
+ s.lightRadius=std::clamp(s.lightRadius,100,700);s.lightBrightness=std::clamp(s.lightBrightness,25,250);
  return s;
 }
 constexpr std::uint32_t Capacity(Settings s){return Normalize(s).burnMinutes*60000u;}
@@ -42,6 +44,24 @@ inline constexpr std::array<std::array<const char*,2>,3> paths{{
  {{"DWL\\DWL_Lantern_FrontRight_OFF.nif","DWL\\DWL_Lantern_FrontRight_ON.nif"}},
  {{"DWL\\DWL_Lantern_FrontLeft_OFF.nif","DWL\\DWL_Lantern_FrontLeft_ON.nif"}}
 }};
+inline constexpr std::array<std::array<const char*,2>,3> nordicPaths{{
+ {{"DWL\\Nordic\\BackRight_OFF.nif","DWL\\Nordic\\BackRight_ON.nif"}},
+ {{"DWL\\Nordic\\FrontRight_OFF.nif","DWL\\Nordic\\FrontRight_ON.nif"}},
+ {{"DWL\\Nordic\\FrontLeft_OFF.nif","DWL\\Nordic\\FrontLeft_ON.nif"}}
+}};
+constexpr const char* ModelPath(int kind,int pos,bool on){
+ const auto index=std::clamp(pos,0,2);
+ return (kind==1?nordicPaths:paths)[index][on?1:0];
+}
+struct LightTuning { float radius=380.0f, brightness=1.35f; };
+constexpr LightTuning ComputeLightSettings(Settings s,std::uint32_t fuel){
+ s=Normalize(s);
+ const float fraction=std::min(1.0f,static_cast<float>(fuel)/Capacity(s));
+ // Keep full intensity above 30%; dim smoothly from there to empty.
+ const float t=std::clamp(fraction/.30f,0.f,1.f);
+ const float remainingFactor=0.22f+0.78f*(t*t*(3.0f-2.0f*t));
+ return {static_cast<float>(s.lightRadius),static_cast<float>(s.lightBrightness)*.01f*remainingFactor};
+}
 struct Session {
  Settings config{};
  bool lit=false;

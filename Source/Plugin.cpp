@@ -13,13 +13,17 @@
 #include "State.h"
 #include "LanternCue.h"
 #include "OarLanternMotion.h"
+#include "MerchantStock.h"
 #include "NativeLanternLight.h"
 #include "SKSEMenuFramework.h"
 
 namespace {
 using namespace dwl;
 constexpr auto plugin="DynamicWearableLantern.esp";
-constexpr RE::FormID armorLocal=0x801, addonLocal=0x800, oilLocal=0x80C, igniteSoundLocal=0x80E, snuffSoundLocal=0x80F;
+constexpr RE::FormID oilLocal=0x80C, igniteSoundLocal=0x80E, snuffSoundLocal=0x80F;
+constexpr RE::FormID armors[]={0x801,0x813},addons[]={0x800,0x812};
+int lastLanternKind=-1;
+std::atomic_size_t stockedVendorBases{0};
 std::mutex lock,settingsIO;
 Session state;
 NativeLanternLight nativeLight;
@@ -52,13 +56,13 @@ std::string status="Load a game first.";
 void Status(std::string s){std::scoped_lock g(lock);status=std::move(s);}
 Settings ReadSettings(){
  auto get=[](const wchar_t* k,int d){return static_cast<int>(GetPrivateProfileIntW(L"Runtime",k,GetPrivateProfileIntW(L"DWL",k,d,ini.c_str()),ini.c_str()));};
- return Normalize({get(L"Position",0),get(L"Hotkey",38),get(L"BurnMinutes",30),get(L"AutoRefill",1)!=0,get(L"HudMode",1),get(L"HudSeconds",5),get(L"HudX",1),get(L"HudY",94)});
+ return Normalize({get(L"Position",0),get(L"Hotkey",38),get(L"BurnMinutes",30),get(L"AutoRefill",1)!=0,get(L"HudMode",1),get(L"HudSeconds",5),get(L"HudX",1),get(L"HudY",94),get(L"LightRadius",380),get(L"LightBrightness",135)});
 }
 bool WriteSettings(Settings s){
  std::wstring section;
  auto put=[&](const wchar_t* k,int value){section+=k;section+=L'=';section+=std::to_wstring(value);section.push_back(L'\0');};
  put(L"Position",s.position);put(L"Hotkey",s.hotkey);put(L"BurnMinutes",s.burnMinutes);
- put(L"AutoRefill",s.autoRefill);put(L"HudMode",s.hudMode);put(L"HudSeconds",s.hudSeconds);put(L"HudX",s.hudX);put(L"HudY",s.hudY);section.push_back(L'\0');
+ put(L"AutoRefill",s.autoRefill);put(L"HudMode",s.hudMode);put(L"HudSeconds",s.hudSeconds);put(L"HudX",s.hudX);put(L"HudY",s.hudY);put(L"LightRadius",s.lightRadius);put(L"LightBrightness",s.lightBrightness);section.push_back(L'\0');
  return WritePrivateProfileSectionW(L"Runtime",section.c_str(),ini.c_str())!=0;
 }
 void ChangeConfig(Settings draft){
@@ -91,24 +95,39 @@ std::string KeyLabel(int scan){
  if(GetKeyNameTextW(packed,key,80)>0&&WideCharToMultiByte(CP_UTF8,0,key,-1,utf8,320,nullptr,nullptr)>0)return utf8;
  return "DX "+std::to_string(scan);
 }
-RE::TESObjectARMO* Armor(){auto* h=RE::TESDataHandler::GetSingleton();return h?h->LookupForm<RE::TESObjectARMO>(armorLocal,plugin):nullptr;}
-RE::TESObjectARMA* Addon(){auto* h=RE::TESDataHandler::GetSingleton();return h?h->LookupForm<RE::TESObjectARMA>(addonLocal,plugin):nullptr;}
-bool Worn(RE::PlayerCharacter* p,RE::TESObjectARMO* a){return p&&a&&p->GetWornArmor(a->GetFormID())==a;}
+template<class T>T* Form(RE::FormID id){
+ auto* data=RE::TESDataHandler::GetSingleton();
+ return data?data->LookupForm<T>(id,plugin):nullptr;
+}
+int WornLantern(RE::PlayerCharacter* player){
+ if(!player)return -1;
+ for(int kind=0;kind<2;++kind){
+  if(auto* armor=Form<RE::TESObjectARMO>(armors[kind]);armor&&player->GetWornArmor(armor->GetFormID())==armor)return kind;
+ }
+ return -1;
+}
 bool Paused(){auto* ui=RE::UI::GetSingleton();return !ui||ui->GameIsPaused()||ui->IsMenuOpen("Console")||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")||ui->IsMenuOpen("Dialogue Menu")||ui->IsMenuOpen("DialogueMenu");}
 bool SafeRefresh(RE::PlayerCharacter* p){return p&&p->Get3D(false)&&!p->IsDead()&&!p->IsOnMount()&&!p->IsInCombat()&&!p->IsSwimming()&&!Paused()&&!menuOpen.load();}
 // Only called on SKSE's game task queue. Do not hold engine pointers across tasks.
 void Apply(bool force=false){
  if(!ready.load())return;
- auto* a=Armor();auto* aa=Addon();auto* p=RE::PlayerCharacter::GetSingleton();
- if(!a||!aa){Status("DWL ESP / forms missing. Check mod installation.");pending=false;needsRefresh=false;return;}
+ auto* p=RE::PlayerCharacter::GetSingleton();
+ const int worn=WornLantern(p);
  Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
- const char* path=snapshot.Path();
- bool changed=false;
- for(auto& model:aa->bipedModels){const char* old=model.GetModel();if(!old||std::strcmp(old,path)!=0){model.SetModel(path);changed=true;}}
- // Preserve the ARMO instance and inventory count. Never remove/add/equip items.
+ bool changed=false, anyForm=false;
+ for(int kind=0;kind<2;++kind){
+  auto* aa=Form<RE::TESObjectARMA>(addons[kind]);if(!aa)continue;
+  anyForm=true;
+  const auto path=ModelPath(kind,snapshot.config.position,snapshot.lit&&kind==worn);
+  for(auto& model:aa->bipedModels){
+   const auto* old=model.GetModel();
+   if(!old||std::strcmp(old,path)!=0){model.SetModel(path);if(kind==worn)changed=true;}
+  }
+ }
+ if(!anyForm){Status("DWL ESP / forms missing. Check mod installation.");pending=false;needsRefresh=false;return;}
  if(changed||force)needsRefresh=true;
  pending=false;
- if(!Worn(p,a)){needsRefresh=false;return;}
+ if(worn<0){needsRefresh=false;return;}
  if(needsRefresh.load()){
    if(!SafeRefresh(p)){pending=true;return;}
    // Experimental: same armor record, request 3D rebuild once. Not a per-frame hook.
@@ -267,32 +286,38 @@ bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
  lastTick=now;wasBurning=false;
  return true;
 }
-void SyncLight(RE::PlayerCharacter* actor,bool worn){
- bool on;int pos;
- {std::scoped_lock g(lock);on=state.lit&&worn;pos=state.config.position;}
- nativeLightActive=nativeLight.Sync(actor,on,pos);
+void SyncLight(RE::PlayerCharacter* actor,int kind){
+ Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
+ nativeLightActive=nativeLight.Sync(actor,snapshot.lit&&kind>=0,snapshot.config.position,kind,
+    ComputeLightSettings(snapshot.config,snapshot.fuel));
 }
 void Tick(){
  FlushSettings();
  auto* p=RE::PlayerCharacter::GetSingleton();
  const auto now=Clock::now();
  const bool playable=p&&p->Get3D(false)&&!p->IsDead()&&!Paused()&&!menuOpen.load();
- const bool worn=playable&&Worn(p,Armor());
+ const int kind=playable?WornLantern(p):-1;
+ const bool worn=kind>=0;
  if(!playable){
   if(action.active())StopAction(true);
   ClearOarMotion();deferredToggle=false;
   auto* ui=RE::UI::GetSingleton();
   if(!p||!p->Get3D(false)||p->IsDead()||!ui||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")){
    nativeLight.Clear();nativeLightActive=false;
+  }else if(menuOpen.load()&&nativeLight.IsRegistered()){
+   Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
+   nativeLight.UpdateTuning(ComputeLightSettings(snapshot.config,snapshot.fuel));
   }
   std::scoped_lock g(lock);hudPlayable=false;lastTick=now;wasBurning=false;
   return;
  }
  const bool canChange=worn&&SafeRefresh(p);
+ const bool switched=kind>=0&&lastLanternKind>=0&&kind!=lastLanternKind;
+ if(switched){if(action.active())StopAction(true);ClearOarMotion();deferredToggle=false;}
  bool equipAnim=false;int equipPosition=0;
  {
   std::scoped_lock g(lock);
-  equipAnim=equipObserved&&worn&&!equipped;equipPosition=state.config.position;
+  equipAnim=equipObserved&&worn&&(!equipped||switched);equipPosition=state.config.position;
  }
  equipObserved=true;
  if(equipAnim&&canChange)StartOarMotion(p,equipPosition,MotionVerb::Equip);
@@ -304,8 +329,8 @@ void Tick(){
  {
   std::scoped_lock g(lock);
   hudPlayable=true;
-  if(worn&&!equipped)RevealHud(now);
-  if(!worn&&equipped&&state.lit){state.lit=false;changed=true;}
+  if(worn&&(!equipped||switched))RevealHud(now);
+  if((switched||(!worn&&equipped))&&state.lit){state.lit=false;changed=true;}
   equipped=worn;
   if(canChange&&wasBurning)empty=state.Burn(static_cast<std::uint32_t>(dt));
   autoRefill=state.config.autoRefill;
@@ -332,8 +357,9 @@ void Tick(){
  if(deferredToggle&&canChange&&!action.active()&&!oarMotionActive.load()){
   deferredToggle=false;RequestAction(p);
  }
- if(changed||pending.load()||needsRefresh.load())Apply();
- SyncLight(p,worn);
+ lastLanternKind=kind;
+ if(changed||switched||pending.load()||needsRefresh.load())Apply();
+ SyncLight(p,kind);
 }
 VOID CALLBACK Timer(PVOID,BOOLEAN){
  if(!ready.load())return;
@@ -351,9 +377,9 @@ void Queue(bool toggle=false,bool force=false){
  tasks->AddTask([token,toggle,force](){
    if(token!=generation.load()||!ready.load())return;
    if(toggle){
-     auto* p=RE::PlayerCharacter::GetSingleton();auto* a=Armor();
+     auto* p=RE::PlayerCharacter::GetSingleton();
      if(Paused()||menuOpen.load())return;
-     if(!Worn(p,a)){Status("Equip the DWL lantern first.");return;}
+     if(WornLantern(p)<0){Status("Equip a DWL lantern first.");return;}
      if(!SafeRefresh(p)){Status("Cannot toggle during combat, swimming, riding or unloaded 3D in this test.");return;}
      RequestAction(p);
      return;
@@ -406,7 +432,7 @@ void __stdcall Render(){
  Session active;std::string info;bool armed,writeFailed;
  {std::scoped_lock g(lock);active=state;info=status;armed=capture.armed;writeFailed=settingsWriteFailed;}
  Settings draft=active.config;
- TextUnformatted("One wearable item / three mount presets");
+ TextUnformatted("Two wearable lanterns / three mount presets / shared fuel tank");
  if(Button("Back Right"))draft.position=0;
  SameLine();if(Button("Front Right"))draft.position=1;
  SameLine();if(Button("Front Left"))draft.position=2;
@@ -426,6 +452,9 @@ void __stdcall Render(){
  if(InputInt("Toggle key (DX code / fallback)",&keyCode,0,0,ImGuiInputTextFlags_EnterReturnsTrue)&&keyCode>=2&&keyCode<=255)draft.hotkey=keyCode;
  SliderInt("Burn time per oil (minutes)",&draft.burnMinutes,1,180);
  Checkbox("Automatically refill when empty",&draft.autoRefill);
+ SliderInt("Light range",&draft.lightRadius,100,700);
+ SliderInt("Light brightness",&draft.lightBrightness,25,250,"%d%%");
+ TextUnformatted("Brightness fades automatically below 30% fuel.");
  if(Button("HUD Always"))draft.hudMode=Always;
  SameLine();if(Button("HUD Events"))draft.hudMode=EventOnly;
  SameLine();if(Button("HUD Off"))draft.hudMode=Off;
@@ -448,7 +477,9 @@ void __stdcall Render(){
  TextUnformatted(info.c_str());
  char meter[16];std::snprintf(meter,sizeof(meter),"%u%%",FuelPercent(active.fuel,active.config));
  ProgressBar(static_cast<float>(active.fuel)/Capacity(active.config),ImVec2(180,0),meter);
- TextUnformatted("Craft Lantern Oil at a forge from Dwarven Oil.");
+ TextUnformatted("Buy Lantern Oil at general-goods stores or craft it at a forge.");
+ const auto merchantInfo=std::string("General merchant stock bases linked: ")+std::to_string(stockedVendorBases.load());
+ TextUnformatted(merchantInfo.c_str());
  TextUnformatted(OarLoaded()?"Open Animation Replacer loaded: third-person DWL moves enabled.":"Open Animation Replacer absent: sound and light still work, no custom motion.");
  TextUnformatted(nativeLightActive.load() ? "DWL native light: registered" : "DWL native light: idle");
  TextUnformatted(GetModuleHandleW(L"hdtSMP64.dll") ?
@@ -503,7 +534,7 @@ void RegisterMenu(){
 }
 void ResetTransient(){
  FlushSettings(true);previewHud=false;
- StopAction(true);ClearOarMotion(true);equipObserved=false;
+ StopAction(true);ClearOarMotion(true);equipObserved=false;lastLanternKind=-1;
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
  nativeLight.Clear();nativeLightActive=false;
  std::scoped_lock g(lock);
@@ -535,6 +566,7 @@ void Message(SKSE::MessagingInterface::Message* m){if(!m)return;switch(m->type){
  case SKSE::MessagingInterface::kPostPostLoad:RegisterMenu();break;
  case SKSE::MessagingInterface::kInputLoaded:if(auto* input=RE::BSInputDeviceManager::GetSingleton();input&&!sinkReady.exchange(true))input->AddEventSink(&sink);break;
  case SKSE::MessagingInterface::kDataLoaded:
+  stockedVendorBases=InstallMerchantOil(plugin);
   if(auto* h=RE::TESDataHandler::GetSingleton()){
    auto* oil=h->LookupForm<RE::TESObjectMISC>(oilLocal,plugin);
    auto* vanilla=RE::TESForm::LookupByID<RE::IngredientItem>(0x000F11C0);

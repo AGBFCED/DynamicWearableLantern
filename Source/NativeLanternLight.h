@@ -2,6 +2,7 @@
 
 #include <RE/Skyrim.h>
 #include <REL/Relocation.h>
+#include "State.h"
 
 #include <array>
 #include <cstddef>
@@ -13,7 +14,10 @@ struct LightOffset {float x,y,z;};
 inline constexpr std::array<LightOffset,3> kModelFlame{{
  {16.164f,-9.882f,62.681f}, {14.884f,9.100f,62.681f}, {-14.884f,9.100f,62.681f}
 }};
-inline constexpr LightOffset kSwingFlame{0.0f,0.0f,-12.635f};
+inline constexpr std::array<LightOffset,3> kSwingFlame{{
+ {0.0f,0.0f,-12.635f},{0.0f,0.0f,-12.635f},{0.0f,0.0f,-12.635f}
+}};
+#include "NordicFlame.inc"
 
 // This bridge is called only behind the exact Skyrim SE 1.5.97 loader gate.
 // Engine signatures + Address Library IDs: maintained alandtse CommonLibSSE-NG,
@@ -69,7 +73,7 @@ class NativeLanternLight {
  RE::NiPointer<RE::BSLight> handle;
  RE::NiPointer<RE::NiNode> anchor;
  RE::ShadowSceneNode* scene{};
- int preset{-1};
+ int preset{-1},lanternKind{-1};
  RE::FormID cell{};
 public:
  bool IsRegistered() const {return handle.get()!=nullptr;}
@@ -81,9 +85,18 @@ public:
   if(handle&&scene&&scene==render::MainShadowScene())render::Remove(scene,handle);
   if(point&&point->parent)point->parent->DetachChild(point.get());
   handle.reset();point.reset();anchor.reset();
-  scene=nullptr;preset=-1;cell=0;
+  scene=nullptr;preset=-1;lanternKind=-1;cell=0;
  }
- bool Sync(RE::PlayerCharacter* actor,bool on,int pos){
+ void UpdateTuning(LightTuning tuning){
+  if(!point)return;
+  auto& d=point->GetLightRuntimeData();
+  if(d.radius.x!=tuning.radius){
+   d.radius.x=tuning.radius;d.radius.y=tuning.radius;
+   render::SetAttenuation(point.get(),tuning.radius);
+  }
+  if(d.fade!=tuning.brightness)d.fade=tuning.brightness;
+ }
+ bool Sync(RE::PlayerCharacter* actor,bool on,int pos,int kind=0,LightTuning tuning={}){
   if(!on||!actor||pos<0||pos>=3){Clear();return false;}
   auto* root=actor->Get3D(false);
   auto* parentCell=actor->GetParentCell();
@@ -97,12 +110,12 @@ public:
   if(auto* object=root->GetObjectByName(swingName)){
    if(auto* swing=object->AsNode()){
     socket=swing;
-    offset=kSwingFlame;
+    offset=(kind==1?kNordicSwingFlame:kSwingFlame)[pos];
    }
   }
   if(!socket){Clear();return false;}
   const auto cellID=parentCell->GetFormID();
-  if(handle&&point&&point->parent==socket&&anchor.get()==socket&&scene==world&&preset==pos&&cell==cellID)return true;
+  if(handle&&point&&point->parent==socket&&anchor.get()==socket&&scene==world&&preset==pos&&lanternKind==kind&&cell==cellID){UpdateTuning(tuning);return true;}
 
   Clear();
   RE::NiPointer<RE::NiPointLight> next(render::NewPoint());
@@ -125,7 +138,7 @@ public:
   }
 
   point=std::move(next);handle=std::move(registration);
-  anchor.reset(socket);scene=world;preset=pos;cell=cellID;
+  anchor.reset(socket);scene=world;preset=pos;lanternKind=kind;cell=cellID;
   return true;
  }
 };
