@@ -12,7 +12,7 @@
 #include <cstring>
 #include "State.h"
 #include "LanternCue.h"
-#include "OarLanternMotion.h"
+#include "LiveArmOverlay.h"
 #include "MerchantStock.h"
 #include "NativeLanternLight.h"
 #include "SKSEMenuFramework.h"
@@ -33,10 +33,9 @@ std::wstring ini;
 std::atomic_bool ready{false}, menuOpen{false}, pending{false}, needsRefresh{false}, sinkReady{false};
 std::atomic_uint64_t generation{0};
 using Clock=std::chrono::steady_clock;
-std::atomic_bool queued{false}, refillRequested{false}, actionPending{false}, actionMarker{false};
-std::atomic<ActionCue> expectedMarker{ActionCue::None};
-std::atomic_bool oarMotionActive{false},oarIdleEnded{false};
-Clock::time_point oarStarted{},oarDeadline{},equipCueUntil{};
+std::atomic_bool queued{false}, refillRequested{false}, actionPending{false}, equipmentDirty{false}, gearPending{false};
+struct GearGesture {MotionVerb verb;int kind;Clock::time_point earliest,expires;};
+std::optional<GearGesture> gearGesture;
 bool deferredToggle=false;
 std::atomic_uint timerPulse{0};
 LanternCue action;
@@ -131,7 +130,7 @@ void Apply(bool force=false){
  pending=false;
  if(worn<0){needsRefresh=false;return;}
  if(needsRefresh.load()){
-   if(!SafeRefresh(p)||oarMotionActive.load()){pending=true;return;}
+   if(!SafeRefresh(p)||livearm::Active()){pending=true;return;}
    // Experimental: same armor record, request 3D rebuild once. Not a per-frame hook.
    nativeLight.Clear();nativeLightActive=false;
    p->DoReset3D(false);needsRefresh=false;
@@ -156,67 +155,34 @@ void RevealHud(Clock::time_point now){hudUntil=now+std::chrono::seconds(state.co
 std::int64_t Millis(Clock::time_point now){
  return std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
 }
-bool OarLoaded(){return GetModuleHandleW(L"OpenAnimationReplacer.dll")!=nullptr;}
-RE::TESGlobal* MotionSelector(){
- auto* data=RE::TESDataHandler::GetSingleton();
- return data?data->LookupForm<RE::TESGlobal>(kOarSelectorLocal,plugin):nullptr;
-}
-void ClearOarMotion(bool force=false){
- const bool previous=oarMotionActive.exchange(false);
- if(previous&&NeedsHostStop(oarIdleEnded.load())){
-  auto* player=RE::PlayerCharacter::GetSingleton();
-  if(player&&player->Get3D(false))player->NotifyAnimationGraph(RE::BSFixedString(kHostStop));
- }
- if(force||previous){if(auto* global=MotionSelector())global->value=0.0f;}
- oarIdleEnded=false;
-}
-bool HasOarReplacement(int id){
- if(id<1||id>9||!OarLoaded())return false;
- std::error_code ec;
- auto path=std::filesystem::path(L"Data/meshes/actors/character/animations/OpenAnimationReplacer/DynamicWearableLantern")/
-  kOarFolders[id-1];
- return std::filesystem::is_regular_file(path/L"config.json",ec)&&
-  std::filesystem::is_regular_file(path/L"OffsetCarryBucket.hkx",ec);
-}
+// Locomotion deliberately does NOT gate the overlay: the opposite arm and
+// the lower body remain entirely under the active behavior (idle/walk/run).
 bool AnimSafe(RE::PlayerCharacter* actor){
- if(!actor||actor->IsWeaponDrawn()||actor->IsSprinting())return false;
+ if(!SafeRefresh(actor)||actor->IsWeaponDrawn())return false;
  auto* camera=RE::PlayerCamera::GetSingleton();
- if(!camera||camera->IsInFirstPerson())return false;
- float speed=0.0f;
- return !actor->GetGraphVariableFloat(RE::BSFixedString("Speed"),speed)||speed<16.0f;
+ return camera&&!camera->IsInFirstPerson();
 }
-class CueListener final:public RE::BSTEventSink<RE::BSAnimationGraphEvent>{
+bool StartArmMotion(RE::PlayerCharacter* actor,int position,MotionVerb verb){
+ return AnimSafe(actor)&&livearm::Begin(actor->Get3D(false),position,verb,Clock::now());
+}
+void DropGearGesture(){gearGesture.reset();gearPending=false;}
+class EquipListener final:public RE::BSTEventSink<RE::TESEquipEvent>{
  public:
- RE::BSEventNotifyControl ProcessEvent(const RE::BSAnimationGraphEvent* e,RE::BSTEventSource<RE::BSAnimationGraphEvent>*) override{
-  if(!e||e->holder!=RE::PlayerCharacter::GetSingleton())return RE::BSEventNotifyControl::kContinue;
-  const auto expected=expectedMarker.load();
-  const std::string_view tag=e->tag.c_str();
-  if(!oarMotionActive.load())return RE::BSEventNotifyControl::kContinue;
-  const std::string_view payload=e->payload.c_str();
-  if(tag==kHostStop)oarIdleEnded=true;
-  if(tag=="OAR"&&((expected==ActionCue::Ignite&&payload=="DWL_LanternOnCue")||
-     (expected==ActionCue::Snuff&&payload=="DWL_LanternOffCue")))actionMarker=true;
+ RE::BSEventNotifyControl ProcessEvent(const RE::TESEquipEvent* e,RE::BSTEventSource<RE::TESEquipEvent>*) override{
+  if(!e||!ready.load()||e->actor.get()!=RE::PlayerCharacter::GetSingleton())return RE::BSEventNotifyControl::kContinue;
+  for(auto id:armors){
+   if(auto* armor=Form<RE::TESObjectARMO>(id);armor&&armor->GetFormID()==e->baseObject){
+    equipmentDirty.store(true);break;
+   }
+  }
   return RE::BSEventNotifyControl::kContinue;
  }
 };
-CueListener cueListener;
-bool StartOarMotion(RE::PlayerCharacter* actor,int position,MotionVerb verb){
- const auto id=OarMotionID(position,verb);
- if(oarMotionActive.load()||!AnimSafe(actor)||!HasOarReplacement(id))return false;
- auto* global=MotionSelector();
- if(!global)return false;
- actor->AddAnimationGraphEventSink(&cueListener);
- oarIdleEnded=false;oarMotionActive=true;oarStarted=Clock::now();
- oarDeadline=oarStarted+std::chrono::milliseconds(MotionLeaseMs(verb));
- global->value=static_cast<float>(id);
- if(actor->NotifyAnimationGraph(RE::BSFixedString(kHostIdle)))return true;
- ClearOarMotion();return false;
-}
+EquipListener equipListener;
 void StopAction(bool interrupt){
- expectedMarker=ActionCue::None;
- actionMarker=false;actionPending=false;action.cancel();
+ actionPending=false;action.cancel();
  if(interrupt){
-  ClearOarMotion();deferredToggle=false;
+  livearm::Cancel();deferredToggle=false;
   if(playingSound.IsValid())playingSound.FadeOutAndRelease(45);
  }
  playingSound=RE::BSSoundHandle{};
@@ -234,7 +200,7 @@ void PlayActionSound(RE::PlayerCharacter* actor,ActionCue cue){
 }
 void RequestAction(RE::PlayerCharacter* actor){
  if(action.active())return;
- if(oarMotionActive.load()||equipCueUntil!=Clock::time_point{}){deferredToggle=true;return;}
+ if(livearm::Active()||gearGesture.has_value()||WornLantern(actor)!=lastLanternKind){deferredToggle=true;return;}
  bool lit,empty,autoRefill;int position;
  {std::scoped_lock g(lock);lit=state.lit;empty=!state.fuel;autoRefill=state.config.autoRefill;position=state.config.position;}
  if(!lit&&empty&&!autoRefill){Status("Lantern is empty. Refill it with Lantern Oil.");return;}
@@ -248,10 +214,8 @@ void RequestAction(RE::PlayerCharacter* actor){
  }
  const auto cue=lit?ActionCue::Snuff:ActionCue::Ignite;
  action.begin(cue,Millis(Clock::now()));actionPending=true;
- actionMarker=false;
- expectedMarker=cue;
- action.waitForMarker=StartOarMotion(actor,position,lit?MotionVerb::Snuff:MotionVerb::Ignite);
- if(!action.waitForMarker)expectedMarker=ActionCue::None;
+ action.waitForMarker=StartArmMotion(actor,position,lit?MotionVerb::Snuff:MotionVerb::Ignite);
+ action.marker=action.waitForMarker; // Native gesture uses the same steady clock as the sound/light cue.
  if(!action.waitForMarker){
   action.markAudio(Millis(Clock::now()));PlayActionSound(actor,cue);
  }
@@ -269,10 +233,9 @@ bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
  if(action.audioDue(ms)){
   action.markAudio(ms);PlayActionSound(actor,action.action);
  }
- action.marker=actionMarker.load()||oarIdleEnded.load();
  if(!action.ready(ms))return false;
  const auto cue=action.action;
- // The host lease exits independently, so a light cue never resets the pose.
+ // The scene overlay expires independently. Never rebuild player 3D at the light cue.
  StopAction(false);
  if(cue==ActionCue::Ignite){
   bool empty,autoRefill;
@@ -321,7 +284,7 @@ void Tick(){
  const bool worn=kind>=0;
  if(!playable){
   if(action.active())StopAction(true);
-  ClearOarMotion();deferredToggle=false;equipCueUntil={};
+  livearm::Cancel();deferredToggle=false;
   auto* ui=RE::UI::GetSingleton();
   if(!p||!p->Get3D(false)||p->IsDead()||!ui||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")){
    nativeLight.Clear();nativeLightActive=false;
@@ -333,16 +296,23 @@ void Tick(){
   return;
  }
  const bool canChange=worn&&SafeRefresh(p);
- const bool switched=kind>=0&&lastLanternKind>=0&&kind!=lastLanternKind;
- if(switched){if(action.active())StopAction(true);ClearOarMotion();deferredToggle=false;}
- bool equipAnim=false;
- {
-  std::scoped_lock g(lock);
-  equipAnim=equipObserved&&worn&&(!equipped||switched);
- }
+ const int previous=lastLanternKind;
+ const bool modelChanged=kind!=previous;
+ const bool switched=kind>=0&&previous>=0&&modelChanged;
+ const auto gearVerb=EquipmentGesture(previous,kind,equipObserved,equipmentDirty.exchange(false));
  equipObserved=true;
- if(equipAnim&&canChange&&OarLoaded())equipCueUntil=now+std::chrono::milliseconds(800);
- if(!worn){ClearOarMotion();deferredToggle=false;equipCueUntil={};}
+ if(modelChanged){
+  const bool pendingToggle=kind>=0&&deferredToggle;
+  if(action.active())StopAction(true);
+  livearm::Cancel();
+  deferredToggle=pendingToggle;
+  DropGearGesture();
+  if(gearVerb){
+   const auto settle=std::chrono::milliseconds(*gearVerb==MotionVerb::Equip?160:90);
+   gearGesture=GearGesture{*gearVerb,kind,now+settle,now+std::chrono::milliseconds(1300)};
+   gearPending=true;
+  }
+ }
  auto dt=std::chrono::duration_cast<std::chrono::milliseconds>(now-lastTick).count();
  if(lastTick==Clock::time_point{}||dt<0||dt>1500)dt=0;
  lastTick=now;
@@ -369,28 +339,27 @@ void Tick(){
  }
  {std::scoped_lock g(lock);wasBurning=canChange&&state.lit;}
  if(empty&&action.action==ActionCue::Snuff)StopAction(true);
- // Read the audio/light cue before releasing the animation lease.
  AdvanceAction(p,canChange,now);
- if(oarMotionActive.load()&&(!canChange||!AnimSafe(p)||now>=oarDeadline||
-    (oarIdleEnded.load()&&now-oarStarted>=std::chrono::milliseconds(740))))ClearOarMotion();
- const bool modelChanged=kind!=lastLanternKind;
+ livearm::Maintain(p->Get3D(false),AnimSafe(p),now);
  lastLanternKind=kind;
  if(modelChanged||pending.load()||needsRefresh.load())Apply();
- const bool flameReady=SyncLight(p,kind);
- if(equipCueUntil!=Clock::time_point{}){
-  if(!canChange||now>=equipCueUntil)equipCueUntil={};
-  else if(flameReady&&!needsRefresh.load()){
+ SyncLight(p,kind);
+ if(gearGesture){
+  const auto cue=*gearGesture;
+  if(now>=cue.expires||cue.kind!=kind)DropGearGesture();
+  else if(now>=cue.earliest&&!livearm::Active()&&AnimSafe(p)&&!needsRefresh.load()){
    int position;{std::scoped_lock g(lock);position=state.config.position;}
-   equipCueUntil={};StartOarMotion(p,position,MotionVerb::Equip);
+   DropGearGesture();
+   StartArmMotion(p,position,cue.verb);
   }
  }
- if(deferredToggle&&canChange&&!action.active()&&!oarMotionActive.load()&&equipCueUntil==Clock::time_point{}){
+ if(deferredToggle&&canChange&&!action.active()&&!livearm::Active()&&!gearGesture){
   deferredToggle=false;RequestAction(p);
  }
 }
 VOID CALLBACK Timer(PVOID,BOOLEAN){
  if(!ready.load())return;
- if(!actionPending.load()&&!oarMotionActive.load()&&!nativeLightActive.load()&&timerPulse.fetch_add(1)%5!=0)return;
+ if(!actionPending.load()&&!livearm::Active()&&!equipmentDirty.load()&&!gearPending.load()&&!nativeLightActive.load()&&timerPulse.fetch_add(1)%5!=0)return;
  if(queued.exchange(true))return;
  const auto token=generation.load();
  SKSE::GetTaskInterface()->AddTask([token]{
@@ -507,7 +476,7 @@ void __stdcall Render(){
  TextUnformatted("Buy Lantern Oil at general-goods stores or craft it at a forge.");
  const auto merchantInfo=std::string("General merchant stock bases linked: ")+std::to_string(stockedVendorBases.load());
  TextUnformatted(merchantInfo.c_str());
- TextUnformatted(OarLoaded()?"Open Animation Replacer loaded: third-person DWL moves enabled.":"Open Animation Replacer absent: sound and light still work, no custom motion.");
+ TextUnformatted(livearm::installed?"One-arm motion: third-person idle, walk and run.":"One-arm motion unavailable: sound and light still work.");
  TextUnformatted(nativeLightActive.load() ? "DWL native light: registered" : "DWL native light: idle");
  TextUnformatted(GetModuleHandleW(L"hdtSMP64.dll") ?
   "HDT-SMP DLL loaded. DWL meshes have a ring-pivot rig." :
@@ -561,7 +530,7 @@ void RegisterMenu(){
 }
 void ResetTransient(){
  FlushSettings(true);previewHud=false;
- StopAction(true);ClearOarMotion(true);equipObserved=false;equipCueUntil={};lastLanternKind=-1;
+ StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
  nativeLight.Clear();nativeLightActive=false;
  std::scoped_lock g(lock);
@@ -573,6 +542,7 @@ void BeginSession(){
   state.Load(ReadSettings());capture.Cancel();
   if(restore){state.Restore(restore->fuel,restore->lit==1);restore.reset();}
  }
+ if(auto* old=Form<RE::TESGlobal>(0x811))old->value=0.0f; // retire old OAR selector
  ready=true;menuOpen=false;pending=true;needsRefresh=true;Queue(false,true);
 }
 void Save(SKSE::SerializationInterface* io){
@@ -593,6 +563,8 @@ void Message(SKSE::MessagingInterface::Message* m){if(!m)return;switch(m->type){
  case SKSE::MessagingInterface::kPostPostLoad:RegisterMenu();break;
  case SKSE::MessagingInterface::kInputLoaded:if(auto* input=RE::BSInputDeviceManager::GetSingleton();input&&!sinkReady.exchange(true))input->AddEventSink(&sink);break;
  case SKSE::MessagingInterface::kDataLoaded:
+  livearm::Install();
+  if(auto* events=RE::ScriptEventSourceHolder::GetSingleton())events->AddEventSink(&equipListener);
   stockedVendorBases=InstallMerchantOil(plugin);
   if(auto* h=RE::TESDataHandler::GetSingleton()){
    auto* oil=h->LookupForm<RE::TESObjectMISC>(oilLocal,plugin);
