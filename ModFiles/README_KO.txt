@@ -1,22 +1,24 @@
-DWL 0.4.0 통합 베타 / Skyrim SE 1.5.97 / MO2
+DWL 0.4.1 광원 + 고리 물리 업데이트 / Skyrim SE 1.5.97 / MO2
 
-설치: 기존 DWL(v0.2.x/v0.3.0)과 별도 Light Placer 시험 설정을 끄고 이 ZIP만 모드로 설치하세요.
-필수: SKSE64 2.0.20, SE 1.5.97용 Address Library, 1.5.97 호환 SKSE Menu Framework 3.x.
-실제 조명은 Light Placer SE/1.5.97용(CenterOnBounds 지원)이 필요합니다. 이 ZIP에는 설정만 들어 있습니다.
-설치/검증은 별도 MO2 프로필과 백업 세이브에서 시작하세요.
+이전 DWL과 별도 DWL 광원 시험 모드를 끈 다음 이 ZIP으로 교체하세요.
+기존의 랜턴과 전용 기름 FormID, 슬롯 55, 저장된 연료와 설정은 유지합니다.
+요구 사항:
+- SKSE64 2.0.20, SE 1.5.97용 Address Library 및 호환 SKSE Menu Framework 3.x
+- 광원: Light Placer 5.2.0 설치 시 SE 1.5.97 선택.
+  https://www.nexusmods.com/skyrimspecialedition/mods/127557?tab=files
+- 고리 물리: Faster HDT-SMP 설치 시 SE 1.5.97 선택 (기존 호환 설치로 충분).
+  https://www.nexusmods.com/skyrimspecialedition/mods/57339
+  이 ZIP에 Light Placer/FSMP 자체는 들어 있지 않습니다.
 
-사용
-* 기존 랜턴 하나를 그대로 장착. 필요하면 콘솔에서 help "DWL Wearable Lantern" 4로 찾아 지급.
-* L로 켜고 끄기. Dynamic Wearable Lantern > Lantern settings에서 키와 세 위치 설정.
-* 첫 장착 전 연료는 가득 차 있습니다. 기본 30분(지원 상태에서 실제 플레이 시간)이며 변경 가능.
-* 대장간에서 드워븐 오일 1개로 Lantern Oil 2개를 만듭니다. 다른 기름은 자동 소모하지 않습니다.
-* 연료가 바닥났을 때 자동 보충이 켜져 있고 전용 기름이 있으면 1개를 소모하고 켜진 상태를 유지합니다.
-  기름이 없으면 자동 소등합니다. 수동 보충은 설정 메뉴의 Refill with one Lantern Oil을 누른 뒤 닫으면 됩니다.
-* HUD: 장착 중 항상 / 장착·보충 때만 / 끔. 연료와 점등 상태는 SKSE 동반 저장 파일에 기록합니다.
-* 메뉴·로딩·전투·수영·탑승 중에는 연료 소모와 외형 갱신을 보류합니다. 장착 해제하면 소등합니다.
+한 랜턴을 장착하고 기본 L로 점등/소등합니다. SKSE Menu Framework에서 위치나 키를 바꾼 뒤
+Save / Apply after closing menu를 눌러 닫으세요. 기본 HUD는 장착·보충 때만 나오며 설정 가능.
+전용 Lantern Oil은 대장간에서 드워븐 오일 1개로 2개 제작합니다.
 
-범위
-* 광원은 3인칭 ON 메시의 불꽃에만 부착되도록 구성했습니다. 1인칭 조명, 다른 조명 모드와의 호환성,
-  장면 전환 및 저장/로드 동작은 실제 게임에서 아직 확인하지 못했습니다.
-* 랜턴 링의 흔들림 물리, 장착·점등 애니메이션, 연속 위치 조정은 이 베타에 포함하지 않았습니다.
-* NPC에게 지급하지 마세요. 이 버전은 플레이어의 랜턴 하나를 위해 공용 ArmorAddon 모델을 바꿉니다.
+광원: 3인칭에선 플레이어와 함께 움직이는 광원이 세 위치 각각에 붙도록 변경했습니다.
+1인칭은 지원하지 않으며 광원이 SMP로 움직이는 랜턴의 몸통을 미세하게 따라 흔들리지는 않습니다.
+조명이 없으면 메뉴의 Light Placer DLL 상태를 확인하고, 모드가 로드됐으면
+Documents\My Games\Skyrim Special Edition\SKSE\po3_LightPlacer.log를 확인하세요.
+
+물리: 세 위치의 ON/OFF 여섯 메시를 모두 고리 고정점과 흔들리는 본체로 나눴습니다.
+과도한 회전을 막는 각도 제한을 두었고 캐릭터 몸과의 충돌, 장착/점등 애니메이션은 포함되지 않습니다.
+DLL 빌드, 메시 및 XML 파싱과 본 가중치, 광원 설정을 검증했습니다. 인게임 동작은 아직 확인하지 않았습니다.

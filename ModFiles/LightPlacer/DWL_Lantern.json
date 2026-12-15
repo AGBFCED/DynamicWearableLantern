@@ -5,9 +5,6 @@
     ],
     "lights": [
       {
-        "nodes": [
-          "DWL_Test_DWL_FlameVisual"
-        ],
         "data": {
           "light": "WRCandleFlickerNS",
           "color": [
@@ -16,9 +13,18 @@
             100
           ],
           "radius": 384.0,
-          "fade": 1.0,
-          "flags": "CenterOnBounds"
-        }
+          "fade": 1.5
+        },
+        "whiteList": [
+          "0x00000014"
+        ],
+        "points": [
+          [
+            16.164,
+            -9.882,
+            62.681
+          ]
+        ]
       }
     ]
   },
@@ -28,9 +34,6 @@
     ],
     "lights": [
       {
-        "nodes": [
-          "DWL_Test_DWL_FlameVisual"
-        ],
         "data": {
           "light": "WRCandleFlickerNS",
           "color": [
@@ -39,9 +42,18 @@
             100
           ],
           "radius": 384.0,
-          "fade": 1.0,
-          "flags": "CenterOnBounds"
-        }
+          "fade": 1.5
+        },
+        "whiteList": [
+          "0x00000014"
+        ],
+        "points": [
+          [
+            14.884,
+            9.1,
+            62.681
+          ]
+        ]
       }
     ]
   },
@@ -51,9 +63,6 @@
     ],
     "lights": [
       {
-        "nodes": [
-          "DWL_Test_DWL_FlameVisual"
-        ],
         "data": {
           "light": "WRCandleFlickerNS",
           "color": [
@@ -62,9 +71,18 @@
             100
           ],
           "radius": 384.0,
-          "fade": 1.0,
-          "flags": "CenterOnBounds"
-        }
+          "fade": 1.5
+        },
+        "whiteList": [
+          "0x00000014"
+        ],
+        "points": [
+          [
+            -14.884,
+            9.1,
+            62.681
+          ]
+        ]
       }
     ]
   }

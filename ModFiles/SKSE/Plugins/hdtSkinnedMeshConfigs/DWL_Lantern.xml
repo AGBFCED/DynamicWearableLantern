@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<system>
+  <!-- Kinematic ring; everything below this pivot is a single rigid pendulum. -->
+  <bone name="DWL_SMP_Anchor"><mass>0</mass></bone>
+  <bone name="DWL_SMP_Swing">
+    <mass>0.45</mass>
+    <inertia x="1" y="1" z="1"/>
+    <centerOfMassTransform><origin x="0" y="0" z="-13"/></centerOfMassTransform>
+    <linearDamping>0.25</linearDamping>
+    <angularDamping>0.38</angularDamping>
+    <wind-factor>0</wind-factor>
+    <shape type="box"><halfExtend x="3.5" y="3.5" z="7.5"/><margin>0.05</margin></shape>
+  </bone>
+  <generic-constraint bodyA="DWL_SMP_Anchor" bodyB="DWL_SMP_Swing">
+    <frameInA><origin x="0" y="0" z="0"/></frameInA>
+    <linearLowerLimit x="0" y="0" z="0"/>
+    <linearUpperLimit x="0" y="0" z="0"/>
+    <angularLowerLimit x="-0.42" y="-0.42" z="-0.12"/>
+    <angularUpperLimit x="0.42" y="0.42" z="0.12"/>
+    <enableLinearSprings>false</enableLinearSprings>
+    <enableAngularSprings>false</enableAngularSprings>
+  </generic-constraint>
+</system>

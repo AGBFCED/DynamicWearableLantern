@@ -210,7 +210,13 @@ void __stdcall Render(){
  TextUnformatted(info.c_str());
  char meter[16];std::snprintf(meter,sizeof(meter),"%u%%",static_cast<unsigned>(100ull*active.fuel/Capacity(active.config)));
  ProgressBar(static_cast<float>(active.fuel)/Capacity(active.config),ImVec2(180,0),meter);
- TextUnformatted("Craft Lantern Oil at a forge from Dwarven Oil. Lighting requires Light Placer.");
+ TextUnformatted("Craft Lantern Oil at a forge from Dwarven Oil.");
+ TextUnformatted(GetModuleHandleW(L"po3_LightPlacer.dll") ?
+  "Light Placer DLL loaded. DWL light is third-person only." :
+  "Light Placer DLL not loaded. Install the Skyrim SE 1.5.97 build for light.");
+ TextUnformatted(GetModuleHandleW(L"hdtSMP64.dll") ?
+  "HDT-SMP DLL loaded. DWL meshes have a ring-pivot rig." :
+  "HDT-SMP DLL not loaded. Install the Skyrim SE 1.5.97 build for swing.");
 }
 void __stdcall DrawHud(){
  using namespace ImGuiMCP;
