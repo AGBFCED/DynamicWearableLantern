@@ -6,8 +6,8 @@
     <mass>0.45</mass>
     <inertia x="1" y="1" z="1"/>
     <centerOfMassTransform><origin x="0" y="0" z="-13"/></centerOfMassTransform>
-    <linearDamping>0.25</linearDamping>
-    <angularDamping>0.38</angularDamping>
+    <linearDamping>0.65</linearDamping>
+    <angularDamping>0.88</angularDamping>
     <wind-factor>0</wind-factor>
     <shape type="box"><halfExtend x="3.5" y="3.5" z="7.5"/><margin>0.05</margin></shape>
   </bone>
@@ -15,8 +15,8 @@
     <frameInA><origin x="0" y="0" z="0"/></frameInA>
     <linearLowerLimit x="0" y="0" z="0"/>
     <linearUpperLimit x="0" y="0" z="0"/>
-    <angularLowerLimit x="-0.42" y="-0.42" z="-0.12"/>
-    <angularUpperLimit x="0.42" y="0.42" z="0.12"/>
+    <angularLowerLimit x="-0.075" y="-0.075" z="-0.025"/>
+    <angularUpperLimit x="0.075" y="0.075" z="0.025"/>
     <enableLinearSprings>false</enableLinearSprings>
     <enableAngularSprings>false</enableAngularSprings>
   </generic-constraint>

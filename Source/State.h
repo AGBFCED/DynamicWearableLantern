@@ -8,7 +8,8 @@ enum HudMode { Always, EventOnly, Off };
 struct Settings {
  int position=0, hotkey=38, burnMinutes=30;
  bool autoRefill=true;
- int hudMode=EventOnly, hudSeconds=5;
+ int hudMode=EventOnly, hudSeconds=5, hudX=1, hudY=94;
+ constexpr bool operator==(const Settings&) const = default;
 };
 constexpr Settings Normalize(Settings s) {
  if(s.position<0||s.position>2)s.position=0;
@@ -16,11 +17,25 @@ constexpr Settings Normalize(Settings s) {
  s.burnMinutes=std::clamp(s.burnMinutes,1,180);
  if(s.hudMode<Always||s.hudMode>Off)s.hudMode=EventOnly;
  s.hudSeconds=std::clamp(s.hudSeconds,1,30);
+ s.hudX=std::clamp(s.hudX,0,100);s.hudY=std::clamp(s.hudY,0,100);
  return s;
 }
 constexpr std::uint32_t Capacity(Settings s){return Normalize(s).burnMinutes*60000u;}
 constexpr bool ShowHud(Settings s,bool equipped,bool playable,bool event){
  return equipped&&playable&&(s.hudMode==Always||(s.hudMode==EventOnly&&event));
+}
+struct ScreenPoint {float x,y;};
+constexpr ScreenPoint HudAnchor(float screenWidth,float screenHeight,float cardWidth,float cardHeight,Settings s){
+ s=Normalize(s);
+ const auto axis=[](float screen,float card,int pct){
+  const float inset=std::clamp((screen-card)*0.5f,0.0f,8.0f);
+  return inset+std::max(0.0f,screen-card-2.0f*inset)*static_cast<float>(pct)/100.0f;
+ };
+ return {axis(screenWidth,cardWidth,s.hudX),axis(screenHeight,cardHeight,s.hudY)};
+}
+constexpr unsigned FuelPercent(std::uint32_t fuel,Settings s){
+ const auto cap=Capacity(s);
+ return static_cast<unsigned>((100ull*std::min(fuel,cap)+cap-1u)/cap);
 }
 inline constexpr std::array<std::array<const char*,2>,3> paths{{
  {{"DWL\\DWL_Lantern_BackRight_OFF.nif","DWL\\DWL_Lantern_BackRight_ON_MaterialTest.nif"}},

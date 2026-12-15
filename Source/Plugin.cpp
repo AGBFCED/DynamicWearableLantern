@@ -18,10 +18,10 @@ namespace {
 using namespace dwl;
 constexpr auto plugin="DynamicWearableLantern.esp";
 constexpr RE::FormID armorLocal=0x801, addonLocal=0x800, oilLocal=0x80C;
-std::mutex lock;
+std::mutex lock,settingsIO;
 Session state;
 NativeLanternLight nativeLight;
-std::atomic_bool nativeLightActive{false};
+std::atomic_bool nativeLightActive{false}, frameworkInput{false}, previewHud{false};
 Capture capture;
 std::wstring ini;
 std::atomic_bool ready{false}, menuOpen{false}, pending{false}, needsRefresh{false}, sinkReady{false};
@@ -29,6 +29,9 @@ std::atomic_uint64_t generation{0};
 using Clock=std::chrono::steady_clock;
 std::atomic_bool queued{false}, refillRequested{false};
 HANDLE tickTimer=nullptr;
+Clock::time_point settingsDue{};
+std::uint64_t configRevision=0;
+bool settingsDirty=false,settingsWriteFailed=false;
 Clock::time_point lastTick{}, hudUntil{};  // lastTick is game-thread only; hudUntil protected by lock
 bool wasBurning=false, equipped=false, hudPlayable=false;
 struct SaveData { std::uint32_t fuel; std::uint32_t lit; };
@@ -39,14 +42,44 @@ std::string status="Load a game first.";
 void Status(std::string s){std::scoped_lock g(lock);status=std::move(s);}
 Settings ReadSettings(){
  auto get=[](const wchar_t* k,int d){return static_cast<int>(GetPrivateProfileIntW(L"Runtime",k,GetPrivateProfileIntW(L"DWL",k,d,ini.c_str()),ini.c_str()));};
- return Normalize({get(L"Position",0),get(L"Hotkey",38),get(L"BurnMinutes",30),get(L"AutoRefill",1)!=0,get(L"HudMode",1),get(L"HudSeconds",5)});
+ return Normalize({get(L"Position",0),get(L"Hotkey",38),get(L"BurnMinutes",30),get(L"AutoRefill",1)!=0,get(L"HudMode",1),get(L"HudSeconds",5),get(L"HudX",1),get(L"HudY",94)});
 }
 bool WriteSettings(Settings s){
  std::wstring section;
  auto put=[&](const wchar_t* k,int value){section+=k;section+=L'=';section+=std::to_wstring(value);section.push_back(L'\0');};
  put(L"Position",s.position);put(L"Hotkey",s.hotkey);put(L"BurnMinutes",s.burnMinutes);
- put(L"AutoRefill",s.autoRefill);put(L"HudMode",s.hudMode);put(L"HudSeconds",s.hudSeconds);section.push_back(L'\0');
+ put(L"AutoRefill",s.autoRefill);put(L"HudMode",s.hudMode);put(L"HudSeconds",s.hudSeconds);put(L"HudX",s.hudX);put(L"HudY",s.hudY);section.push_back(L'\0');
  return WritePrivateProfileSectionW(L"Runtime",section.c_str(),ini.c_str())!=0;
+}
+void ChangeConfig(Settings draft){
+ draft=Normalize(draft);
+ std::scoped_lock g(lock);
+ if(draft==state.config)return;
+ if(draft.position!=state.config.position)pending=true;
+ state.Change(draft);
+ ++configRevision;settingsDirty=true;settingsDue=Clock::now()+std::chrono::milliseconds(360);
+}
+void FlushSettings(bool force=false){
+ std::scoped_lock io(settingsIO);
+ Settings snapshot;std::uint64_t revision;
+ {
+  std::scoped_lock g(lock);
+  if(!settingsDirty||(!force&&Clock::now()<settingsDue))return;
+  snapshot=state.config;revision=configRevision;
+ }
+ const bool saved=WriteSettings(snapshot);
+ std::scoped_lock g(lock);
+ if(revision!=configRevision)return;
+ settingsWriteFailed=!saved;
+ if(saved)settingsDirty=false;
+ else settingsDue=Clock::now()+std::chrono::seconds(3);
+}
+std::string KeyLabel(int scan){
+ const LONG packed=static_cast<LONG>(((scan&0x7f)<<16)|((scan&0x80)?0x01000000:0));
+ wchar_t key[80]{};
+ char utf8[320]{};
+ if(GetKeyNameTextW(packed,key,80)>0&&WideCharToMultiByte(CP_UTF8,0,key,-1,utf8,320,nullptr,nullptr)>0)return utf8;
+ return "DX "+std::to_string(scan);
 }
 RE::TESObjectARMO* Armor(){auto* h=RE::TESDataHandler::GetSingleton();return h?h->LookupForm<RE::TESObjectARMO>(armorLocal,plugin):nullptr;}
 RE::TESObjectARMA* Addon(){auto* h=RE::TESDataHandler::GetSingleton();return h?h->LookupForm<RE::TESObjectARMA>(addonLocal,plugin):nullptr;}
@@ -101,6 +134,7 @@ void SyncLight(RE::PlayerCharacter* actor,bool worn){
  nativeLightActive=nativeLight.Sync(actor,on,pos);
 }
 void Tick(){
+ FlushSettings();
  auto* p=RE::PlayerCharacter::GetSingleton();
  const auto now=Clock::now();
  const bool playable=p&&p->Get3D(false)&&!p->IsDead()&&!Paused()&&!menuOpen.load();
@@ -134,7 +168,10 @@ void Tick(){
    if(Refill(p,empty))empty=false;
   }
  } else if(!worn&&refillRequested.exchange(false))Status("Equip the DWL lantern first.");
- if(empty){Status("Lantern out of fuel.");changed=true;}
+ if(empty){
+  {std::scoped_lock g(lock);RevealHud(now);}
+  Status("Lantern out of fuel.");changed=true;
+ }
  {std::scoped_lock g(lock);wasBurning=canChange&&state.lit;}
  if(changed||pending.load()||needsRefresh.load())Apply();
  SyncLight(p,worn);
@@ -160,17 +197,34 @@ void Queue(bool toggle=false,bool force=false){
      bool empty,autoRefill;
      {std::scoped_lock g(lock);empty=!state.fuel;autoRefill=state.config.autoRefill;}
      if(empty&&(!autoRefill||!Refill(p,false))){Status("Lantern is empty. Refill it with Lantern Oil.");return;}
-     {std::scoped_lock g(lock);state.Toggle(true);}
+     {std::scoped_lock g(lock);if(state.Toggle(true))RevealHud(Clock::now());}
      lastTick=Clock::now();wasBurning=false;
    }
    Apply(force);
  });
 }
+bool CaptureButton(RE::InputEvent* event){
+ if(!menuOpen.load()||!event)return false;
+ auto* b=event->AsButtonEvent();
+ if(!b)return false;
+ int key=-1;bool consumed;
+ {
+  std::scoped_lock g(lock);
+  consumed=capture.Feed(static_cast<int>(b->GetIDCode()),b->IsDown(),b->GetDevice()==RE::INPUT_DEVICE::kKeyboard);
+  if(consumed)key=capture.Take();
+ }
+ if(key>=2){
+  Settings cfg;{std::scoped_lock g(lock);cfg=state.config;}
+  cfg.hotkey=key;ChangeConfig(cfg);
+ }
+ return consumed;
+}
+bool __stdcall OnFrameworkInput(RE::InputEvent* event){return CaptureButton(event);}
 class InputSink final:public RE::BSTEventSink<RE::InputEvent*> {
  public: RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* events,RE::BSTEventSource<RE::InputEvent*>*) override {
    if(!events)return RE::BSEventNotifyControl::kContinue;
    if(menuOpen.load()){
-      std::scoped_lock g(lock);for(auto* e=*events;e;e=e->next){auto* b=e->AsButtonEvent();if(b&&capture.Feed(static_cast<int>(b->GetIDCode()),b->IsDown(),b->GetDevice()==RE::INPUT_DEVICE::kKeyboard))break;}
+      if(!frameworkInput.load())for(auto* e=*events;e;e=e->next)if(CaptureButton(e))break;
       return RE::BSEventNotifyControl::kContinue;
    }
    if(!ready.load()||Paused())return RE::BSEventNotifyControl::kContinue;
@@ -184,45 +238,57 @@ class InputSink final:public RE::BSTEventSink<RE::InputEvent*> {
 InputSink sink;
 void __stdcall OnMenu(SKSEMenuFramework::Model::EventType e){
  if(e==SKSEMenuFramework::Model::kOpenMenu)menuOpen=true;
- if(e==SKSEMenuFramework::Model::kCloseMenu){menuOpen=false;{std::scoped_lock g(lock);capture.Cancel();}if(pending.load())Queue();}
+ if(e==SKSEMenuFramework::Model::kCloseMenu){
+  menuOpen=false;previewHud=false;{std::scoped_lock g(lock);capture.Cancel();}
+  FlushSettings(true);if(pending.load())Queue();
+ }
 }
 void __stdcall Render(){
  using namespace ImGuiMCP;
- Session active;std::string info;int captured;bool armed;
- {std::scoped_lock g(lock);active=state;info=status;captured=capture.Take();armed=capture.armed;}
- static Settings draft=active.config;
- static std::string feedback;
- if(captured>=0)draft.hotkey=captured;
+ Session active;std::string info;bool armed,writeFailed;
+ {std::scoped_lock g(lock);active=state;info=status;armed=capture.armed;writeFailed=settingsWriteFailed;}
+ Settings draft=active.config;
  TextUnformatted("One wearable item / three mount presets");
  if(Button("Back Right"))draft.position=0;
- if(Button("Front Right"))draft.position=1;
- if(Button("Front Left"))draft.position=2;
+ SameLine();if(Button("Front Right"))draft.position=1;
+ SameLine();if(Button("Front Left"))draft.position=2;
  const char* positions[]={"Back Right","Front Right","Front Left"};
  TextUnformatted(positions[Normalize(draft).position]);
- InputInt("Toggle key (DX scan code)",&draft.hotkey);
- if(sinkReady.load()&&menuOpen.load()&&Button(armed?"Restart key capture":"Press a key to bind")){std::scoped_lock g(lock);capture.Begin();}
- if(armed){TextUnformatted("Press a key; Escape cancels. Avoid the framework menu key.");if(Button("Cancel capture")){std::scoped_lock g(lock);capture.Cancel();}}
- InputInt("Burn time per oil (minutes)",&draft.burnMinutes);
+ const auto keyText=std::string("Current toggle key: ")+KeyLabel(active.config.hotkey);
+ TextUnformatted(keyText.c_str());
+ if((frameworkInput.load()||sinkReady.load())&&menuOpen.load()&&Button(armed?"Restart key capture":"Rebind toggle key")){
+  std::scoped_lock g(lock);capture.Begin();
+ }
+ if(armed){
+  TextUnformatted("Press the new key. Escape cancels. Do not use the framework menu key.");
+  if(Button("Cancel capture")){std::scoped_lock g(lock);capture.Cancel();}
+ }
+ // Number input remains available even if an older SMF intercepts keyboard capture.
+ int keyCode=draft.hotkey;
+ if(InputInt("Toggle key (DX code / fallback)",&keyCode,0,0,ImGuiInputTextFlags_EnterReturnsTrue)&&keyCode>=2&&keyCode<=255)draft.hotkey=keyCode;
+ SliderInt("Burn time per oil (minutes)",&draft.burnMinutes,1,180);
  Checkbox("Automatically refill when empty",&draft.autoRefill);
  if(Button("HUD Always"))draft.hudMode=Always;
- SameLine();if(Button("HUD Equip / Refill"))draft.hudMode=EventOnly;
+ SameLine();if(Button("HUD Events"))draft.hudMode=EventOnly;
  SameLine();if(Button("HUD Off"))draft.hudMode=Off;
- const char* modes[]={"HUD always visible while worn","HUD on equip and refill","HUD hidden"};
+ const char* modes[]={"HUD always visible while worn","HUD on equip, refill and ON / OFF","HUD hidden"};
  TextUnformatted(modes[Normalize(draft).hudMode]);
- InputInt("Event HUD duration (seconds)",&draft.hudSeconds);
- if(Button("Refill with one Lantern Oil")){refillRequested=true;feedback="Close menu to refill.";}
+ SliderInt("Event HUD duration (seconds)",&draft.hudSeconds,1,30);
+ const bool xChanged=SliderInt("HUD horizontal position",&draft.hudX,0,100,"%d%%");
+ const bool yChanged=SliderInt("HUD vertical position",&draft.hudY,0,100,"%d%%");
+ bool preview=previewHud.load();
+ if(Checkbox("Preview HUD position",&preview))previewHud=preview;
+ if(xChanged||yChanged)previewHud=true;
+ if(Button("Refill with one Lantern Oil")){refillRequested=true;Status("Close the menu to refill.");}
  if(Button("Restore defaults"))draft=Settings{};
- if(Button("Save / Apply after closing menu")){
-   if(armed)feedback="Finish key capture first.";
-   else if(draft.hotkey<2||draft.hotkey>255)feedback="Choose scan code 2-255.";
-   else if(!WriteSettings(Normalize(draft)))feedback="INI write failed; active settings unchanged.";
-   else{{std::scoped_lock g(lock);state.Change(draft);}pending=true;feedback="Saved. Close menu to apply.";}
- }
- if(Button("Retry same-item model refresh")){needsRefresh=true;pending=true;}
- TextUnformatted(feedback.c_str());Separator();
+ if(draft!=active.config)ChangeConfig(draft);
+ FlushSettings();
+ if(writeFailed)TextUnformatted("INI write failed; settings still apply to this game session.");
+ else TextUnformatted("Changes save automatically. Model position updates after this menu closes.");
+ Separator();
  TextUnformatted(active.lit?"Requested state: ON":"Requested state: OFF");
  TextUnformatted(info.c_str());
- char meter[16];std::snprintf(meter,sizeof(meter),"%u%%",static_cast<unsigned>(100ull*active.fuel/Capacity(active.config)));
+ char meter[16];std::snprintf(meter,sizeof(meter),"%u%%",FuelPercent(active.fuel,active.config));
  ProgressBar(static_cast<float>(active.fuel)/Capacity(active.config),ImVec2(180,0),meter);
  TextUnformatted("Craft Lantern Oil at a forge from Dwarven Oil.");
  TextUnformatted(nativeLightActive.load() ? "DWL native light: registered" : "DWL native light: idle");
@@ -232,19 +298,19 @@ void __stdcall Render(){
 }
 void __stdcall DrawHud(){
  using namespace ImGuiMCP;
- Session view;
+ Session view;const bool preview=menuOpen.load()&&previewHud.load();
  {
   std::scoped_lock g(lock);
-  if(menuOpen.load()||!ready.load()||!ShowHud(state.config,equipped,hudPlayable,Clock::now()<hudUntil))return;
+  if(!preview&&(menuOpen.load()||!ready.load()||!ShowHud(state.config,equipped,hudPlayable,Clock::now()<hudUntil)))return;
   view=state;
  }
- if(SKSEMenuFramework::IsAnyBlockingWindowOpened())return;
+ if(!preview&&SKSEMenuFramework::IsAnyBlockingWindowOpened())return;
  auto* io=GetIO();
  auto* draw=GetForegroundDrawList();
  if(!io||!draw||io->DisplaySize.x<240||io->DisplaySize.y<160)return;
  const float scale=std::clamp(io->DisplaySize.y/1080.0f,0.85f,1.65f);
- const float y=io->DisplaySize.y-106.0f*scale;
- const auto xy=[=](float x,float offset){return ImVec2(x*scale,y+offset*scale);};
+ const auto anchor=HudAnchor(io->DisplaySize.x,io->DisplaySize.y,190.0f*scale,42.0f*scale,view.config);
+ const auto xy=[=](float x,float offset){return ImVec2(anchor.x+(x-22.0f)*scale,anchor.y+offset*scale);};
  const float fraction=static_cast<float>(view.fuel)/Capacity(view.config);
  ImDrawListManager::AddRectFilled(draw,xy(22,0),xy(212,42),IM_COL32(12,14,18,208),5.0f,0);
  ImDrawListManager::AddRectFilled(draw,xy(32,26),xy(202,32),IM_COL32(70,72,76,255),2.0f,0);
@@ -252,13 +318,19 @@ void __stdcall DrawHud(){
   ImDrawListManager::AddRectFilled(draw,xy(32,26),xy(32+170*fraction,32),
     fraction<0.2f?IM_COL32(225,102,72,255):IM_COL32(230,182,94,255),2.0f,0);
  char label[32];
- std::snprintf(label,sizeof(label),"Lantern %s  %u%%",view.lit?"ON":"OFF",static_cast<unsigned>(100ull*view.fuel/Capacity(view.config)));
+ if(preview)std::snprintf(label,sizeof(label),"Lantern HUD preview");
+ else std::snprintf(label,sizeof(label),"Lantern %s  %u%%",view.lit?"ON":"OFF",FuelPercent(view.fuel,view.config));
  ImDrawListManager::AddText(draw,xy(32,5),IM_COL32(245,237,219,255),label);
 }
 void RegisterMenu(){
  if(!SKSEMenuFramework::IsInstalled()||!GetMenuFrameworkModule())return;
  if(!GetMenuFrameworkFunction<SKSEMenuFramework::Model::RegisterEventFuction>("RegisterEventPriority")||!GetMenuFrameworkFunction<SKSEMenuFramework::Model::AddSectionItemFunction>("AddSectionItem")){Status("Unsupported Menu Framework API.");return;}
  static auto* listener=SKSEMenuFramework::AddEvent(OnMenu,0.0f);(void)listener;
+ // The upstream exported name intentionally spells Input as Inpout.
+ if(GetMenuFrameworkFunction<SKSEMenuFramework::Model::RegisterInputEventFuction>("RegisterInpoutEvent")){
+  static auto* inputs=SKSEMenuFramework::AddInputEvent(OnFrameworkInput);
+  frameworkInput=inputs!=nullptr;
+ }
  if(GetMenuFrameworkFunction<SKSEMenuFramework::Model::RegisterHudElementFuction>("RegisterHudElement")&&
     GetMenuFrameworkFunction<FARPROC>("igGetIO")&&GetMenuFrameworkFunction<FARPROC>("igGetForegroundDrawList_Nil")&&
     GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddRectFilled")&&GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddText_Vec2")){
@@ -267,6 +339,7 @@ void RegisterMenu(){
  SKSEMenuFramework::SetSection("Dynamic Wearable Lantern");SKSEMenuFramework::AddSectionItem("Lantern settings",Render);
 }
 void ResetTransient(){
+ FlushSettings(true);previewHud=false;
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
  nativeLight.Clear();nativeLightActive=false;
  std::scoped_lock g(lock);
