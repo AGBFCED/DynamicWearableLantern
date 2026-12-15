@@ -107,7 +107,8 @@ public:
   auto* socket=root->AsNode();
   auto offset=kModelFlame[pos];
   static const RE::BSFixedString swingName("DWL_SMP_Swing");
-  if(auto* object=root->GetObjectByName(swingName)){
+  static const RE::BSFixedString nordicSwingName("DWL_Nordic_SMP_Swing");
+  if(auto* object=root->GetObjectByName(kind==1?nordicSwingName:swingName)){
    if(auto* swing=object->AsNode()){
     socket=swing;
     offset=(kind==1?kNordicSwingFlame:kSwingFlame)[pos];

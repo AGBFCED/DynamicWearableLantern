@@ -29,4 +29,9 @@ int main(){
   assert((p.find("_ON")!=std::string::npos)==lit);
  }
  assert(paths.size()==12);
+ for(int kind=0;kind<2;++kind)for(int pos=0;pos<3;++pos){
+   assert(std::string(WornModelPath(kind,pos,kind))==ModelPath(kind,pos,true));
+   assert(std::string(WornModelPath(kind,pos,1-kind))==ModelPath(kind,pos,false));
+   assert(std::string(WornModelPath(kind,pos,-1))==ModelPath(kind,pos,false));
+ }
 }

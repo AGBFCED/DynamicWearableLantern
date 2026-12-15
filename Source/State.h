@@ -53,6 +53,11 @@ constexpr const char* ModelPath(int kind,int pos,bool on){
  const auto index=std::clamp(pos,0,2);
  return (kind==1?nordicPaths:paths)[index][on?1:0];
 }
+// Ignition affects the visibility of the live flame, never the equipment mesh.
+constexpr const char* WornModelPath(int kind,int pos,int wornKind){
+ return ModelPath(kind,pos,kind==wornKind);
+}
+
 struct LightTuning { float radius=380.0f, brightness=1.35f; };
 constexpr LightTuning ComputeLightSettings(Settings s,std::uint32_t fuel){
  s=Normalize(s);

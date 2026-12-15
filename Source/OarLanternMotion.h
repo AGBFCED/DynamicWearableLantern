@@ -16,7 +16,8 @@ inline constexpr std::array<const wchar_t*,9> kOarFolders{{
 constexpr int OarMotionID(int position,MotionVerb verb){
  return position>=0&&position<3 ? 1+position*3+static_cast<int>(verb) : 0;
 }
+constexpr bool NeedsHostStop(bool exitObserved){return !exitObserved;}
 constexpr std::int64_t MotionLeaseMs(MotionVerb verb){
- return verb==MotionVerb::Equip?925:verb==MotionVerb::Ignite?820:755;
+ return verb==MotionVerb::Equip?1165:verb==MotionVerb::Ignite?1065:1000;
 }
 }

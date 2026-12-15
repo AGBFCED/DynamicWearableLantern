@@ -36,7 +36,7 @@ using Clock=std::chrono::steady_clock;
 std::atomic_bool queued{false}, refillRequested{false}, actionPending{false}, actionMarker{false};
 std::atomic<ActionCue> expectedMarker{ActionCue::None};
 std::atomic_bool oarMotionActive{false},oarIdleEnded{false};
-Clock::time_point oarStarted{},oarDeadline{};
+Clock::time_point oarStarted{},oarDeadline{},equipCueUntil{};
 bool deferredToggle=false;
 std::atomic_uint timerPulse{0};
 LanternCue action;
@@ -118,7 +118,9 @@ void Apply(bool force=false){
  for(int kind=0;kind<2;++kind){
   auto* aa=Form<RE::TESObjectARMA>(addons[kind]);if(!aa)continue;
   anyForm=true;
-  const auto path=ModelPath(kind,snapshot.config.position,snapshot.lit&&kind==worn);
+  // Keep the same live armor model through ignition/snuff. Rebuilding the
+  // actor's 3D to swap meshes interrupts the arm graph right at the cue.
+  const auto path=WornModelPath(kind,snapshot.config.position,worn);
   for(auto& model:aa->bipedModels){
    const auto* old=model.GetModel();
    if(!old||std::strcmp(old,path)!=0){model.SetModel(path);if(kind==worn)changed=true;}
@@ -129,7 +131,7 @@ void Apply(bool force=false){
  pending=false;
  if(worn<0){needsRefresh=false;return;}
  if(needsRefresh.load()){
-   if(!SafeRefresh(p)){pending=true;return;}
+   if(!SafeRefresh(p)||oarMotionActive.load()){pending=true;return;}
    // Experimental: same armor record, request 3D rebuild once. Not a per-frame hook.
    nativeLight.Clear();nativeLightActive=false;
    p->DoReset3D(false);needsRefresh=false;
@@ -161,7 +163,7 @@ RE::TESGlobal* MotionSelector(){
 }
 void ClearOarMotion(bool force=false){
  const bool previous=oarMotionActive.exchange(false);
- if(previous){
+ if(previous&&NeedsHostStop(oarIdleEnded.load())){
   auto* player=RE::PlayerCharacter::GetSingleton();
   if(player&&player->Get3D(false))player->NotifyAnimationGraph(RE::BSFixedString(kHostStop));
  }
@@ -232,7 +234,7 @@ void PlayActionSound(RE::PlayerCharacter* actor,ActionCue cue){
 }
 void RequestAction(RE::PlayerCharacter* actor){
  if(action.active())return;
- if(oarMotionActive.load()){deferredToggle=true;return;}
+ if(oarMotionActive.load()||equipCueUntil!=Clock::time_point{}){deferredToggle=true;return;}
  bool lit,empty,autoRefill;int position;
  {std::scoped_lock g(lock);lit=state.lit;empty=!state.fuel;autoRefill=state.config.autoRefill;position=state.config.position;}
  if(!lit&&empty&&!autoRefill){Status("Lantern is empty. Refill it with Lantern Oil.");return;}
@@ -270,7 +272,7 @@ bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
  action.marker=actionMarker.load()||oarIdleEnded.load();
  if(!action.ready(ms))return false;
  const auto cue=action.action;
- ClearOarMotion();
+ // The host lease exits independently, so a light cue never resets the pose.
  StopAction(false);
  if(cue==ActionCue::Ignite){
   bool empty,autoRefill;
@@ -286,10 +288,25 @@ bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
  lastTick=now;wasBurning=false;
  return true;
 }
-void SyncLight(RE::PlayerCharacter* actor,int kind){
+bool SyncFlame(RE::PlayerCharacter* actor,int kind,bool on){
+ if(!actor)return false;
+ static const RE::BSFixedString iron("DWL_Test_DWL_FlameVisual");
+ static const RE::BSFixedString nordic("DWL_Nordic_FlameVisual");
+ auto* third=actor->Get3D(false);
+ auto* first=actor->Get3D(true);
+ bool found=false;
+ for(auto* root:{third,first==third?nullptr:first}){
+  if(!root)continue;
+  if(auto* node=root->GetObjectByName(iron)){node->SetAppCulled(!on||kind!=0);found|=kind==0;}
+  if(auto* node=root->GetObjectByName(nordic)){node->SetAppCulled(!on||kind!=1);found|=kind==1;}
+ }
+ return found;
+}
+bool SyncLight(RE::PlayerCharacter* actor,int kind){
  Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
  nativeLightActive=nativeLight.Sync(actor,snapshot.lit&&kind>=0,snapshot.config.position,kind,
     ComputeLightSettings(snapshot.config,snapshot.fuel));
+ return SyncFlame(actor,kind,snapshot.lit);
 }
 void Tick(){
  FlushSettings();
@@ -300,7 +317,7 @@ void Tick(){
  const bool worn=kind>=0;
  if(!playable){
   if(action.active())StopAction(true);
-  ClearOarMotion();deferredToggle=false;
+  ClearOarMotion();deferredToggle=false;equipCueUntil={};
   auto* ui=RE::UI::GetSingleton();
   if(!p||!p->Get3D(false)||p->IsDead()||!ui||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")){
    nativeLight.Clear();nativeLightActive=false;
@@ -314,23 +331,23 @@ void Tick(){
  const bool canChange=worn&&SafeRefresh(p);
  const bool switched=kind>=0&&lastLanternKind>=0&&kind!=lastLanternKind;
  if(switched){if(action.active())StopAction(true);ClearOarMotion();deferredToggle=false;}
- bool equipAnim=false;int equipPosition=0;
+ bool equipAnim=false;
  {
   std::scoped_lock g(lock);
-  equipAnim=equipObserved&&worn&&(!equipped||switched);equipPosition=state.config.position;
+  equipAnim=equipObserved&&worn&&(!equipped||switched);
  }
  equipObserved=true;
- if(equipAnim&&canChange)StartOarMotion(p,equipPosition,MotionVerb::Equip);
- if(!worn){ClearOarMotion();deferredToggle=false;}
+ if(equipAnim&&canChange&&OarLoaded())equipCueUntil=now+std::chrono::milliseconds(800);
+ if(!worn){ClearOarMotion();deferredToggle=false;equipCueUntil={};}
  auto dt=std::chrono::duration_cast<std::chrono::milliseconds>(now-lastTick).count();
  if(lastTick==Clock::time_point{}||dt<0||dt>1500)dt=0;
  lastTick=now;
- bool changed=false, empty=false, autoRefill=false, partial=false;
+ bool empty=false, autoRefill=false, partial=false;
  {
   std::scoped_lock g(lock);
   hudPlayable=true;
   if(worn&&(!equipped||switched))RevealHud(now);
-  if((switched||(!worn&&equipped))&&state.lit){state.lit=false;changed=true;}
+  if((switched||(!worn&&equipped))&&state.lit){state.lit=false;}
   equipped=worn;
   if(canChange&&wasBurning)empty=state.Burn(static_cast<std::uint32_t>(dt));
   autoRefill=state.config.autoRefill;
@@ -344,22 +361,28 @@ void Tick(){
  } else if(!worn&&refillRequested.exchange(false))Status("Equip the DWL lantern first.");
  if(empty){
   {std::scoped_lock g(lock);RevealHud(now);}
-  Status("Lantern out of fuel.");changed=true;
+  Status("Lantern out of fuel.");
  }
  {std::scoped_lock g(lock);wasBurning=canChange&&state.lit;}
- if(empty&&action.action==ActionCue::Snuff)StopAction(false);
- if(oarMotionActive.load()&&(now>=oarDeadline||
-    (oarIdleEnded.load()&&now-oarStarted>std::chrono::milliseconds(490)))){
-  if(action.active())actionMarker=true;
-  ClearOarMotion();
+ if(empty&&action.action==ActionCue::Snuff)StopAction(true);
+ // Read the audio/light cue before releasing the animation lease.
+ AdvanceAction(p,canChange,now);
+ if(oarMotionActive.load()&&(!canChange||!AnimSafe(p)||now>=oarDeadline||
+    (oarIdleEnded.load()&&now-oarStarted>=std::chrono::milliseconds(740))))ClearOarMotion();
+ const bool modelChanged=kind!=lastLanternKind;
+ lastLanternKind=kind;
+ if(modelChanged||pending.load()||needsRefresh.load())Apply();
+ const bool flameReady=SyncLight(p,kind);
+ if(equipCueUntil!=Clock::time_point{}){
+  if(!canChange||now>=equipCueUntil)equipCueUntil={};
+  else if(flameReady&&!needsRefresh.load()){
+   int position;{std::scoped_lock g(lock);position=state.config.position;}
+   equipCueUntil={};StartOarMotion(p,position,MotionVerb::Equip);
+  }
  }
- if(AdvanceAction(p,canChange,now))changed=true;
- if(deferredToggle&&canChange&&!action.active()&&!oarMotionActive.load()){
+ if(deferredToggle&&canChange&&!action.active()&&!oarMotionActive.load()&&equipCueUntil==Clock::time_point{}){
   deferredToggle=false;RequestAction(p);
  }
- lastLanternKind=kind;
- if(changed||switched||pending.load()||needsRefresh.load())Apply();
- SyncLight(p,kind);
 }
 VOID CALLBACK Timer(PVOID,BOOLEAN){
  if(!ready.load())return;
@@ -534,7 +557,7 @@ void RegisterMenu(){
 }
 void ResetTransient(){
  FlushSettings(true);previewHud=false;
- StopAction(true);ClearOarMotion(true);equipObserved=false;lastLanternKind=-1;
+ StopAction(true);ClearOarMotion(true);equipObserved=false;equipCueUntil={};lastLanternKind=-1;
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
  nativeLight.Clear();nativeLightActive=false;
  std::scoped_lock g(lock);
