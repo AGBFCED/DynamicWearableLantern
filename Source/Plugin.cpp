@@ -15,6 +15,7 @@
 #include "LiveArmOverlay.h"
 #include "MerchantStock.h"
 #include "NativeLanternLight.h"
+#include "VisibleLanternFlame.h"
 #include "SKSEMenuFramework.h"
 
 namespace {
@@ -27,6 +28,8 @@ std::atomic_size_t stockedVendorBases{0};
 std::mutex lock,settingsIO;
 Session state;
 NativeLanternLight nativeLight;
+VisibleLanternFlame visibleFlame;
+std::atomic_bool liveFlameActive{false};
 std::atomic_bool nativeLightActive{false}, frameworkInput{false}, previewHud{false};
 Capture capture;
 std::wstring ini;
@@ -132,6 +135,7 @@ void Apply(bool force=false){
  if(needsRefresh.load()){
    // Switch the authored flame model once, after the arm has released.
    // No per-frame rebuilds, and no actor re-equip or inventory edits.
+   visibleFlame.Clear();liveFlameActive=false;
    nativeLight.Clear();nativeLightActive=false;
    p->DoReset3D(false);needsRefresh=false;
  }
@@ -255,6 +259,8 @@ void SyncLight(RE::PlayerCharacter* actor,int kind){
  Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
  nativeLightActive=nativeLight.Sync(actor,snapshot.lit&&kind>=0,snapshot.config.position,kind,
     ComputeLightSettings(snapshot.config,snapshot.fuel));
+ auto* armor=kind>=0&&kind<2?Form<RE::TESObjectARMO>(armors[kind]):nullptr;
+ liveFlameActive=visibleFlame.Sync(actor,snapshot.lit&&kind>=0,snapshot.config.position,kind,armor);
 }
 void Tick(){
  FlushSettings();
@@ -268,6 +274,7 @@ void Tick(){
   livearm::Cancel();deferredToggle=false;
   auto* ui=RE::UI::GetSingleton();
   if(!p||!p->Get3D(false)||p->IsDead()||!ui||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")){
+   visibleFlame.Clear();liveFlameActive=false;
    nativeLight.Clear();nativeLightActive=false;
   }else if(menuOpen.load()&&nativeLight.IsRegistered()){
    Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
@@ -342,7 +349,7 @@ void Tick(){
 }
 VOID CALLBACK Timer(PVOID,BOOLEAN){
  if(!ready.load())return;
- if(!actionPending.load()&&!livearm::Active()&&!equipmentDirty.load()&&!gearPending.load()&&!nativeLightActive.load()&&timerPulse.fetch_add(1)%5!=0)return;
+ if(!actionPending.load()&&!livearm::Active()&&!equipmentDirty.load()&&!gearPending.load()&&!nativeLightActive.load()&&!liveFlameActive.load()&&timerPulse.fetch_add(1)%5!=0)return;
  if(queued.exchange(true))return;
  const auto token=generation.load();
  SKSE::GetTaskInterface()->AddTask([token]{
@@ -461,6 +468,7 @@ void __stdcall Render(){
  TextUnformatted(merchantInfo.c_str());
  TextUnformatted(livearm::installed?"One-arm motion: third-person idle, walk and run.":"One-arm motion unavailable: sound and light still work.");
  TextUnformatted(nativeLightActive.load() ? "DWL native light: registered" : "DWL native light: idle");
+ TextUnformatted(liveFlameActive.load()?"DWL inner flame: separate effect attached":"DWL inner flame: no separate effect active");
  TextUnformatted(GetModuleHandleW(L"hdtSMP64.dll") ?
   "HDT-SMP DLL loaded. DWL meshes have a ring-pivot rig." :
   "HDT-SMP DLL not loaded. Install the Skyrim SE 1.5.97 build for swing.");
@@ -515,7 +523,8 @@ void ResetTransient(){
  FlushSettings(true);previewHud=false;
  StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;lastVisualLit=false;
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
- nativeLight.Clear();nativeLightActive=false;
+ visibleFlame.Clear();liveFlameActive=false;
+   nativeLight.Clear();nativeLightActive=false;
  std::scoped_lock g(lock);
  capture.Cancel();restore.reset();equipped=false;hudPlayable=false;hudUntil={};lastTick={};wasBurning=false;
 }
