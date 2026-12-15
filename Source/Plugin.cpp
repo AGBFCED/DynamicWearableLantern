@@ -95,11 +95,12 @@ void Tick(){
  auto* p=RE::PlayerCharacter::GetSingleton();
  const auto now=Clock::now();
  const bool playable=p&&p->Get3D(false)&&!p->IsDead()&&!Paused()&&!menuOpen.load();
- const bool worn=p&&p->Get3D(false)&&!p->IsDead()&&Worn(p,Armor());
+ const bool worn=playable&&Worn(p,Armor());
  if(!playable){
   std::scoped_lock g(lock);hudPlayable=false;lastTick=now;wasBurning=false;
   return;
  }
+ const bool canChange=worn&&SafeRefresh(p);
  auto dt=std::chrono::duration_cast<std::chrono::milliseconds>(now-lastTick).count();
  if(lastTick==Clock::time_point{}||dt<0||dt>1500)dt=0;
  lastTick=now;
@@ -110,18 +111,18 @@ void Tick(){
   if(worn&&!equipped)RevealHud(now);
   if(!worn&&equipped&&state.lit){state.lit=false;changed=true;}
   equipped=worn;
-  if(worn&&SafeRefresh(p)&&wasBurning)empty=state.Burn(static_cast<std::uint32_t>(dt));
+  if(canChange&&wasBurning)empty=state.Burn(static_cast<std::uint32_t>(dt));
   autoRefill=state.config.autoRefill;
   partial=state.fuel<Capacity(state.config);
  }
- if(worn&&SafeRefresh(p)){
+ if(canChange){
   const bool manual=refillRequested.exchange(false);
   if((manual&&partial)||(empty&&autoRefill)){
    if(Refill(p,empty))empty=false;
   }
  } else if(!worn&&refillRequested.exchange(false))Status("Equip the DWL lantern first.");
  if(empty){Status("Lantern out of fuel.");changed=true;}
- {std::scoped_lock g(lock);wasBurning=worn&&state.lit&&SafeRefresh(p);}
+ {std::scoped_lock g(lock);wasBurning=canChange&&state.lit;}
  if(changed||pending.load()||needsRefresh.load())Apply();
 }
 VOID CALLBACK Timer(PVOID,BOOLEAN){
@@ -219,23 +220,30 @@ void __stdcall DrawHud(){
   if(menuOpen.load()||!ready.load()||!ShowHud(state.config,equipped,hudPlayable,Clock::now()<hudUntil))return;
   view=state;
  }
- auto* viewport=GetMainViewport();
- if(!viewport)return;
- SetNextWindowPos(ImVec2(viewport->WorkPos.x+24,viewport->WorkPos.y+viewport->WorkSize.y-106),ImGuiCond_Always);
- SetNextWindowBgAlpha(0.52f);
- const auto flags=ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoFocusOnAppearing|ImGuiWindowFlags_AlwaysAutoResize;
- if(Begin("DWL fuel##DWLHud",nullptr,flags)){
-  TextUnformatted(view.lit?"Lantern ON":"Lantern OFF");
-  char pct[16];std::snprintf(pct,sizeof(pct),"%u%%",static_cast<unsigned>(100ull*view.fuel/Capacity(view.config)));
-  ProgressBar(static_cast<float>(view.fuel)/Capacity(view.config),ImVec2(140,0),pct);
- }
- End();
+ if(SKSEMenuFramework::IsAnyBlockingWindowOpened())return;
+ auto* io=GetIO();
+ auto* draw=GetForegroundDrawList();
+ if(!io||!draw||io->DisplaySize.x<240||io->DisplaySize.y<160)return;
+ const float scale=std::clamp(io->DisplaySize.y/1080.0f,0.85f,1.65f);
+ const float y=io->DisplaySize.y-106.0f*scale;
+ const auto xy=[=](float x,float offset){return ImVec2(x*scale,y+offset*scale);};
+ const float fraction=static_cast<float>(view.fuel)/Capacity(view.config);
+ ImDrawListManager::AddRectFilled(draw,xy(22,0),xy(212,42),IM_COL32(12,14,18,208),5.0f,0);
+ ImDrawListManager::AddRectFilled(draw,xy(32,26),xy(202,32),IM_COL32(70,72,76,255),2.0f,0);
+ if(fraction>0.0f)
+  ImDrawListManager::AddRectFilled(draw,xy(32,26),xy(32+170*fraction,32),
+    fraction<0.2f?IM_COL32(225,102,72,255):IM_COL32(230,182,94,255),2.0f,0);
+ char label[32];
+ std::snprintf(label,sizeof(label),"Lantern %s  %u%%",view.lit?"ON":"OFF",static_cast<unsigned>(100ull*view.fuel/Capacity(view.config)));
+ ImDrawListManager::AddText(draw,xy(32,5),IM_COL32(245,237,219,255),label);
 }
 void RegisterMenu(){
  if(!SKSEMenuFramework::IsInstalled()||!GetMenuFrameworkModule())return;
  if(!GetMenuFrameworkFunction<SKSEMenuFramework::Model::RegisterEventFuction>("RegisterEventPriority")||!GetMenuFrameworkFunction<SKSEMenuFramework::Model::AddSectionItemFunction>("AddSectionItem")){Status("Unsupported Menu Framework API.");return;}
  static auto* listener=SKSEMenuFramework::AddEvent(OnMenu,0.0f);(void)listener;
- if(GetMenuFrameworkFunction<SKSEMenuFramework::Model::RegisterHudElementFuction>("RegisterHudElement")){
+ if(GetMenuFrameworkFunction<SKSEMenuFramework::Model::RegisterHudElementFuction>("RegisterHudElement")&&
+    GetMenuFrameworkFunction<FARPROC>("igGetIO")&&GetMenuFrameworkFunction<FARPROC>("igGetForegroundDrawList_Nil")&&
+    GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddRectFilled")&&GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddText_Vec2")){
   static auto* hud=SKSEMenuFramework::AddHudElement(DrawHud);(void)hud;
  }
  SKSEMenuFramework::SetSection("Dynamic Wearable Lantern");SKSEMenuFramework::AddSectionItem("Lantern settings",Render);

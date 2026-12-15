@@ -1,0 +1,71 @@
+[
+  {
+    "models": [
+      "DWL\\DWL_Lantern_BackRight_ON_MaterialTest.nif"
+    ],
+    "lights": [
+      {
+        "nodes": [
+          "DWL_Test_DWL_FlameVisual"
+        ],
+        "data": {
+          "light": "WRCandleFlickerNS",
+          "color": [
+            255,
+            183,
+            100
+          ],
+          "radius": 384.0,
+          "fade": 1.0,
+          "flags": "CenterOnBounds"
+        }
+      }
+    ]
+  },
+  {
+    "models": [
+      "DWL\\DWL_Lantern_FrontRight_ON.nif"
+    ],
+    "lights": [
+      {
+        "nodes": [
+          "DWL_Test_DWL_FlameVisual"
+        ],
+        "data": {
+          "light": "WRCandleFlickerNS",
+          "color": [
+            255,
+            183,
+            100
+          ],
+          "radius": 384.0,
+          "fade": 1.0,
+          "flags": "CenterOnBounds"
+        }
+      }
+    ]
+  },
+  {
+    "models": [
+      "DWL\\DWL_Lantern_FrontLeft_ON.nif"
+    ],
+    "lights": [
+      {
+        "nodes": [
+          "DWL_Test_DWL_FlameVisual"
+        ],
+        "data": {
+          "light": "WRCandleFlickerNS",
+          "color": [
+            255,
+            183,
+            100
+          ],
+          "radius": 384.0,
+          "fade": 1.0,
+          "flags": "CenterOnBounds"
+        }
+      }
+    ]
+  }
+]
