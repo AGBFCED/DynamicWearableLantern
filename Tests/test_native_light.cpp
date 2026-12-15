@@ -64,23 +64,25 @@ int main(){
   const auto ref=(kind==1?dwl::kNordicModelFlame:dwl::kModelFlame)[pos];
   assert(close(last->world.translate.x,10+ref.x)&&close(last->world.translate.y,20+ref.y)&&close(last->world.translate.z,30+ref.z));
  }
- sw.name="DWL_SMP_Swing";root.childBone=&sw;sw.world.translate={10,2,30};
+ sw.name="DWL_SMP_Swing";root.childBone=&sw;sw.world.translate={24,17,100};
  assert(light.Sync(&p,true,0,0)&&root.children==0&&sw.children==1);
- assert(close(last->world.translate.z,17.365f));
+ assert(close(last->world.translate.z,87.365f));
  sw.name="DWL_Nordic_SMP_Swing";
  assert(light.Sync(&p,true,1,1)&&root.children==0&&sw.children==1);
- assert(close(last->world.translate.z,15.238f));
+ assert(close(last->world.translate.z,85.238f));
  // A live skinned flame is more accurate than either fallback.
- root.childBone=&ironFlame;iron.world.translate={22,17,50};
+ root.childBone=&ironFlame;iron.world.translate={22,17,100};
  assert(light.Sync(&p,true,0)&&iron.children==1&&root.children==0&&sw.children==0);
- assert(last->world.translate.x==22&&last->world.translate.y==17&&last->world.translate.z==38);
+ assert(last->world.translate.x==22&&last->world.translate.y==17&&last->world.translate.z==88);
  const int oldAdds=added;
- iron.world.translate={24,19,48};
+ iron.world.translate={24,19,98};
  assert(light.Sync(&p,true,0,0,{440.f,.9f})&&added==oldAdds&&iron.children==1);
- assert(last->world.translate.x==24&&last->world.translate.z==36&&last->d.radius.x==440.f&&last->d.fade==.9f);
- root.childBone=&nordicFlame;nordic.world.translate={-24,13,41};
+ assert(last->world.translate.x==24&&last->world.translate.z==86&&last->d.radius.x==440.f&&last->d.fade==.9f);
+ root.childBone=&nordicFlame;nordic.world.translate={-10,31,101};
  assert(light.Sync(&p,true,2,1)&&iron.children==0&&nordic.children==1);
- assert(last->world.translate.x==-24&&last->world.translate.z==26.5f);
+ assert(last->world.translate.x==-10&&last->world.translate.z==86.5f);
+ nordic.world.translate={-1000,1000,1000}; // valid object, stale pose
+ assert(light.Sync(&p,true,2,1)&&root.children==1&&nordic.children==0);
  nordicFlame.geometry.skinInstance.reset(); // malformed or absent skin data
  assert(light.Sync(&p,true,2,1)&&nordic.children==0&&root.children==1);
  assert(!light.Sync(&p,false,2,1)&&root.children==0&&!light.IsRegistered()&&sceneA.active==0);

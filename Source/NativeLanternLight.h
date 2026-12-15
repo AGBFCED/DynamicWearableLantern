@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 
 namespace dwl {
 // The flame is skinned only to the lantern's swing bone. Use the mesh's
@@ -44,21 +45,32 @@ inline constexpr std::array<LightOffset,3> kSwingFlame{{
  {0.0f,0.0f,-12.635f},{0.0f,0.0f,-12.635f},{0.0f,0.0f,-12.635f}
 }};
 #include "NordicFlame.inc"
+inline bool PlausibleFlameMount(const FlameMount& m,const RE::NiPoint3& expected){
+ if(!m.bone)return false;
+ const auto world=m.bone->world*m.center;
+ const float x=world.x-expected.x,y=world.y-expected.y,z=world.z-expected.z;
+ const float distance2=x*x+y*y+z*z;
+ // A stale skeleton/skin can return a valid object at world origin or far
+ // away during loads. Prefer the working worn offset until it settles.
+ return std::isfinite(distance2)&&distance2<=50.f*50.f;
+}
 inline FlameMount ResolveFlameMount(RE::NiAVObject* root,int kind,int pos){
  if(!root||kind<0||kind>1||pos<0||pos>=3)return {};
- if(const auto nearest=FindFlameMount(root,kind);nearest.bone)return nearest;
+ const auto o=(kind==1?kNordicModelFlame:kModelFlame)[pos];
+ const RE::NiPoint3 equippingOffset{o.x,o.y,o.z};
+ const auto expected=root->world*equippingOffset;
+ if(const auto nearest=FindFlameMount(root,kind);PlausibleFlameMount(nearest,expected))return nearest;
  static const RE::BSFixedString iron("DWL_SMP_Swing");
  static const RE::BSFixedString nordic("DWL_Nordic_SMP_Swing");
  if(auto* object=root->GetObjectByName(kind==1?nordic:iron)){
   if(auto* swing=object->AsNode()){
-   const auto o=(kind==1?kNordicSwingFlame:kSwingFlame)[pos];
-   return {swing,{o.x,o.y,o.z}};
+   const auto swingOffset=(kind==1?kNordicSwingFlame:kSwingFlame)[pos];
+   const FlameMount candidate{swing,{swingOffset.x,swingOffset.y,swingOffset.z}};
+   if(PlausibleFlameMount(candidate,expected))return candidate;
   }
  }
- const auto o=(kind==1?kNordicModelFlame:kModelFlame)[pos];
- return {root->AsNode(),{o.x,o.y,o.z}};
+ return {root->AsNode(),equippingOffset};
 }
-
 // This bridge is called only behind the exact Skyrim SE 1.5.97 loader gate.
 // Engine signatures + Address Library IDs: maintained alandtse CommonLibSSE-NG,
 // RE/N/NiPointLight.h, RE/B/BSShaderManager.h and RE/S/ShadowSceneNode.cpp.
