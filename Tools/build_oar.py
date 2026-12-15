@@ -16,7 +16,7 @@ esp.write_bytes(new)
 base=s/'meshes'/'actors'/'character'/'animations'
 oar=base/'OpenAnimationReplacer'/'DynamicWearableLantern'
 oar.mkdir(parents=True,exist_ok=True)
-(oar/'config.json').write_text(json.dumps({"name":"Dynamic Wearable Lantern","author":"Hantoosa","description":"DWL player-only action idles; no behavior patcher."},indent=2)+'\n')
+(oar/'config.json').write_text(json.dumps({"name":"Dynamic Wearable Lantern","author":"Hantoosa","description":"DWL player-only arm-only action poses; no behavior patcher."},indent=2)+'\n')
 mapping=[]
 for p,(position,suffix) in enumerate((('BackRight',''),('FrontRight','_fr'),('FrontLeft','_fl'))):
     for a,(action,asset) in enumerate((('Equip','equip'),('On','lantern_on'),('Off','lantern_off'))):
@@ -33,9 +33,9 @@ for p,(position,suffix) in enumerate((('BackRight',''),('FrontRight','_fr'),('Fr
         data=(base/'DWL'/f'dwl_{asset}{suffix}.hkx').read_bytes()
         assert data[:8]==bytes.fromhex('57e0e05710c0c010') and data[16]==8
         if action!='Equip':assert f'OAR.DWL_Lantern{action}Cue'.encode() in data
-        (folder/'IdleWipeBrow.hkx').write_bytes(data)
-        mapping.append({"id":idx,"position":position,"action":action,"file":folder.name+"/IdleWipeBrow.hkx"})
+        (folder/'OffsetCarryBucket.hkx').write_bytes(data)
+        mapping.append({"id":idx,"position":position,"action":action,"file":folder.name+"/OffsetCarryBucket.hkx"})
 shutil.rmtree(base/'DWL')
-(s/'DWL_OAR_검증.json').write_text(json.dumps({"hostEvent":"IdleWipeBrow","hostAutoExit":"IdleStop",
+(s/'DWL_OAR_검증.json').write_text(json.dumps({"hostEvent":"OffsetCarryBucketStart","hostExplicitExit":"OffsetStop",
     "selector":"0x811~DynamicWearableLantern.esp","onlyReference":"0x14~Skyrim.esm","variants":mapping},indent=2)+'\n')
 print('PASS nine mutually-exclusive guarded OAR replacements + untouched prior ESP groups.')

@@ -28,7 +28,8 @@ def get_world(sk,qs):
     return tr,rot
 
 def ik(sk,q,side,goal,twist,elbow_bias):
-    arm,fore,hand=(15,17,25) if side>0 else (14,16,24)
+    tags=('RUar','RLar','RHnd') if side>0 else ('LUar','LLar','LHnd')
+    arm,fore,hand=(next(i for i,n in enumerate(sk.bones) if n.endswith(f'[{tag}]')) for tag in tags)
     tr,rt=get_world(sk,q)
     sh=tr[arm]
     u0=np.asarray(sk.reference_pose[fore].translation)
@@ -85,21 +86,19 @@ def make(sk,kind,suffix,side,contact):
     duration=(framecount-1)/30
     rest=[R.from_quat(p.rotation) for p in sk.reference_pose]
     # Subtle relaxed base; foot and root transforms are the uploaded rig reference.
-    neutral=np.array([side*17.3,1.4,75.6])
-    other=np.array([-side*18.0,1.0,75.0])
+    hand=39 if side>0 else 38
+    fore=32 if side>0 else 29
+    rest_positions,_=get_world(sk,rest)
+    neutral=rest_positions[hand]
     tracks=[TrackData() for _ in rest]
     measurements=[]
     for j in range(framecount):
         t=j/(framecount-1)
         dx,dy,dz,wrist,torso,head,grip=interpolate(controls,t)
         q=rest.copy()
-        q[4]=R.from_euler('zyx',(side*-torso*.42,side*torso*.11,0.0),degrees=True)*q[4]
-        q[5]=R.from_euler('zyx',(side*-torso*.57,side*torso*.12,-abs(torso)*.12),degrees=True)*q[5]
-        q[19]=R.from_euler('zyx',(side*-head*.55,side*head*.13,-head*.78),degrees=True)*q[19]
         reach=float(np.clip(1.6*math.sin(math.pi*t)**1.69,0.,1.))
         goal=neutral*(1-reach)+contact*reach+np.array([side*dx,dy,dz])
         ik(sk,q,side,goal,side*wrist,.30 if suffix else -.22)
-        ik(sk,q,-side,other+np.array([-side*dx*.14,dy*.18,dz*.10]),0.0,.35)
         for i,name in enumerate(sk.bones):
             if f'NPC {"R" if side>0 else "L"} Finger' in name:
                 digit=name.split('Finger',1)[1].split(' ',1)[0]
@@ -107,38 +106,49 @@ def make(sk,kind,suffix,side,contact):
                     amp=(9.0 if digit[0]=='0' else 20.0)*(0.8 if digit[1]=='0' else 1.0)
                     q[i]=q[i]*R.from_euler('x',amp*grip,degrees=True)
         tr,_=get_world(sk,q)
-        measurements.append([j/30,*tr[25 if side>0 else 24],*tr[17 if side>0 else 16]])
+        measurements.append([j/30,*tr[hand],*tr[fore]])
         for i,p in enumerate(sk.reference_pose):
             a=q[i].as_quat()
             if tracks[i].rotations and np.dot(a,tracks[i].rotations[-1])<0:a=-a
             tracks[i].rotations.append(a.tolist())
             tracks[i].translations.append(p.translation)
             tracks[i].scales.append(p.scale)
-    annotations=[] if cue is None else [Annotation(*cue)]
-    anim=AnimationData(duration=duration,num_frames=framecount,num_tracks=len(tracks),bone_names=sk.bones,
-        tracks=tracks,track_to_bone_indices=list(range(len(tracks))), original_skeleton_name=sk.name,blend_hint=0,annotations=annotations)
+    annotations=[Annotation(duration-.035,"OffsetStop")]
+    if cue is not None:annotations.insert(0,Annotation(*cue))
+    # Sparse arm/hand binding. Do not emit Root, COM, Pelvis, either leg, spine or head
+    # into an arm carrier. Keep exact local rotations using an interleaved 64-bit clip.
+    parts=('Clavicle','UpperArm','UpperarmTwist','Forearm','Hand','Finger')
+    prefix='NPC R ' if side>0 else 'NPC L '
+    ids=[i for i,n in enumerate(sk.bones) if n.startswith(prefix) and any(k in n for k in parts)]
+    assert ({30,31,32,39} if side>0 else {27,28,29,38}).issubset(ids)
+    anim=AnimationData(duration=duration,num_frames=framecount,num_tracks=len(ids),bone_names=[sk.bones[i] for i in ids],
+        tracks=[tracks[i] for i in ids],track_to_bone_indices=ids,original_skeleton_name=sk.name,
+        blend_hint=0,annotations=annotations,compression='INTERLEAVED')
     return anim,measurements
 
 def validate(path,anim,m,side,kind):
     rr=load_skyrim_animation(str(path));data=path.read_bytes()
-    assert data[16]==8 and rr.num_tracks==61 and rr.num_frames==anim.num_frames
+    assert data[16]==8 and rr.compression=='INTERLEAVED' and rr.num_tracks==anim.num_tracks and rr.num_frames==anim.num_frames
     assert rr.original_skeleton_name==anim.original_skeleton_name and rr.track_to_bone_indices==anim.track_to_bone_indices
     assert not rr.root_motion and len(rr.annotations)==len(anim.annotations)
+    allowed=({30,31,32,39,56,57,58,59}|set(range(82,97))) if side>0 else ({27,28,29,38,52,53,54,55}|set(range(67,82)))
+    assert set(rr.track_to_bone_indices).issubset(allowed)
+    assert ({31,32,39} if side>0 else {28,29,38}).issubset(rr.track_to_bone_indices)
     for a,b in zip(rr.annotations,anim.annotations):assert a.text==b.text and abs(a.time-b.time)<1e-4
     for a,b in zip(anim.tracks,rr.tracks):
         assert np.allclose(a.translations,b.translations,atol=.02)
         assert np.min(np.abs(np.einsum('ij,ij->i',a.rotations,b.rotations)))>.997
     xy=np.array(m)[:,1:4]
     travel=float(np.max(np.linalg.norm(xy-xy[0],axis=1)))
-    assert 8<travel<27 and min(side*xy[:,0])>13
+    assert 7<travel<27 and min(side*xy[:,0])>13
     assert np.linalg.norm(xy[0]-xy[-1])<.001
     return {'file':path.name,'rig_bones':rr.num_tracks,'frames':rr.num_frames,'duration_seconds':round(rr.duration,4),
-            'cue':None if not rr.annotations else {'event':rr.annotations[0].text,'at_seconds':round(rr.annotations[0].time,4)},
+            'cue':None if kind=='equip' else {'event':rr.annotations[0].text,'at_seconds':round(rr.annotations[0].time,4)},
             'wrist_excursion_game_units':round(travel,2),'active_hand':'right' if side>0 else 'left',
-            'root_motion':False,'binary_roundtrip':'pass'}
+            'root_motion':False,'root_pelvis_spine_legs_bound':False,'exit_event':rr.annotations[-1].text,'track_map':rr.track_to_bone_indices,'compression':'INTERLEAVED','binary_roundtrip':'pass'}
 
 if __name__=='__main__':
-    sk=read_rig(sys.argv[1]);assert len(sk.bones)==61
+    sk=read_rig(sys.argv[1]);assert len(sk.bones)==99
     dest=Path(sys.argv[2]);dest.mkdir(parents=True,exist_ok=True);report=[]
     for suf,(side,point) in mounts.items():
         for kind in profiles:

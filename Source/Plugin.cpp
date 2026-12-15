@@ -141,10 +141,13 @@ RE::TESGlobal* MotionSelector(){
  return data?data->LookupForm<RE::TESGlobal>(kOarSelectorLocal,plugin):nullptr;
 }
 void ClearOarMotion(bool force=false){
- if(force||oarMotionActive.exchange(false)){
-  if(auto* global=MotionSelector())global->value=0.0f;
+ const bool previous=oarMotionActive.exchange(false);
+ if(previous){
+  auto* player=RE::PlayerCharacter::GetSingleton();
+  if(player&&player->Get3D(false))player->NotifyAnimationGraph(RE::BSFixedString(kHostStop));
  }
- oarMotionActive=false;oarIdleEnded=false;
+ if(force||previous){if(auto* global=MotionSelector())global->value=0.0f;}
+ oarIdleEnded=false;
 }
 bool HasOarReplacement(int id){
  if(id<1||id>9||!OarLoaded())return false;
@@ -152,7 +155,7 @@ bool HasOarReplacement(int id){
  auto path=std::filesystem::path(L"Data/meshes/actors/character/animations/OpenAnimationReplacer/DynamicWearableLantern")/
   kOarFolders[id-1];
  return std::filesystem::is_regular_file(path/L"config.json",ec)&&
-  std::filesystem::is_regular_file(path/L"IdleWipeBrow.hkx",ec);
+  std::filesystem::is_regular_file(path/L"OffsetCarryBucket.hkx",ec);
 }
 bool AnimSafe(RE::PlayerCharacter* actor){
  if(!actor||actor->IsWeaponDrawn()||actor->IsSprinting())return false;
@@ -169,7 +172,7 @@ class CueListener final:public RE::BSTEventSink<RE::BSAnimationGraphEvent>{
   const std::string_view tag=e->tag.c_str();
   if(!oarMotionActive.load())return RE::BSEventNotifyControl::kContinue;
   const std::string_view payload=e->payload.c_str();
-  if(tag=="IdleStop")oarIdleEnded=true;
+  if(tag==kHostStop)oarIdleEnded=true;
   if(tag=="OAR"&&((expected==ActionCue::Ignite&&payload=="DWL_LanternOnCue")||
      (expected==ActionCue::Snuff&&payload=="DWL_LanternOffCue")))actionMarker=true;
   return RE::BSEventNotifyControl::kContinue;
@@ -248,6 +251,7 @@ bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
  action.marker=actionMarker.load()||oarIdleEnded.load();
  if(!action.ready(ms))return false;
  const auto cue=action.action;
+ ClearOarMotion();
  StopAction(false);
  if(cue==ActionCue::Ignite){
   bool empty,autoRefill;
@@ -319,9 +323,12 @@ void Tick(){
  }
  {std::scoped_lock g(lock);wasBurning=canChange&&state.lit;}
  if(empty&&action.action==ActionCue::Snuff)StopAction(false);
- if(AdvanceAction(p,canChange,now))changed=true;
  if(oarMotionActive.load()&&(now>=oarDeadline||
-    (oarIdleEnded.load()&&now-oarStarted>std::chrono::milliseconds(490))))ClearOarMotion();
+    (oarIdleEnded.load()&&now-oarStarted>std::chrono::milliseconds(490)))){
+  if(action.active())actionMarker=true;
+  ClearOarMotion();
+ }
+ if(AdvanceAction(p,canChange,now))changed=true;
  if(deferredToggle&&canChange&&!action.active()&&!oarMotionActive.load()){
   deferredToggle=false;RequestAction(p);
  }
