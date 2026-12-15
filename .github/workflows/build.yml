@@ -1,7 +1,7 @@
 name: DWL Windows DLL build
 on:
   push:
-    branches: [main]
+    branches: [main, dwl-integrated]
   workflow_dispatch:
 concurrency:
   group: dwl-native-${{ github.ref }}
