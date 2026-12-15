@@ -15,6 +15,7 @@
 #include "LiveArmOverlay.h"
 #include "MerchantStock.h"
 #include "NativeLanternLight.h"
+#include "EmbeddedFlame.h"
 #include "SKSEMenuFramework.h"
 
 namespace {
@@ -28,6 +29,8 @@ std::mutex lock,settingsIO;
 Session state;
 NativeLanternLight nativeLight;
 std::atomic_bool nativeLightActive{false}, frameworkInput{false}, previewHud{false};
+enum class FlameStatus{NoLantern,Missing,OldMesh,Hidden,Shown,Blocked};
+std::atomic<FlameStatus> flameStatus{FlameStatus::NoLantern};
 Capture capture;
 std::wstring ini;
 std::atomic_bool ready{false}, menuOpen{false}, pending{false}, needsRefresh{false}, sinkReady{false};
@@ -46,7 +49,9 @@ Clock::time_point settingsDue{};
 std::uint64_t configRevision=0;
 bool settingsDirty=false,settingsWriteFailed=false;
 Clock::time_point lastTick{}, hudUntil{};  // lastTick is game-thread only; hudUntil protected by lock
-bool wasBurning=false, equipped=false, hudPlayable=false, lastVisualLit=false;
+bool wasBurning=false, equipped=false, hudPlayable=false, lastFlameLit=false;
+int lastFlameKind=-2;
+Clock::time_point flameNextCheck{};
 struct SaveData { std::uint32_t fuel; std::uint32_t lit; };
 static_assert(sizeof(SaveData)==8);
 std::optional<SaveData> restore;
@@ -107,6 +112,13 @@ int WornLantern(RE::PlayerCharacter* player){
 }
 bool Paused(){auto* ui=RE::UI::GetSingleton();return !ui||ui->GameIsPaused()||ui->IsMenuOpen("Console")||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")||ui->IsMenuOpen("Dialogue Menu")||ui->IsMenuOpen("DialogueMenu");}
 bool SafeRefresh(RE::PlayerCharacter* p){return p&&p->Get3D(false)&&!p->IsDead()&&!p->IsOnMount()&&!p->IsInCombat()&&!p->IsSwimming()&&!Paused()&&!menuOpen.load();}
+// Prime both add-ons before the player can equip them. ON/OFF input no
+// longer invalidates cached equipment 3D or needs any armor re-equip.
+void PrimeModels(int position){
+ for(int k=0;k<2;++k)if(auto* aa=Form<RE::TESObjectARMA>(addons[k])){
+  for(auto& model:aa->bipedModels)model.SetModel(EmbeddedModelPath(k,position));
+ }
+}
 // Only called on SKSE's game task queue. Do not hold engine pointers across tasks.
 void Apply(bool force=false){
  if(!ready.load())return;
@@ -119,7 +131,7 @@ void Apply(bool force=false){
  for(int kind=0;kind<2;++kind){
   auto* aa=Form<RE::TESObjectARMA>(addons[kind]);if(!aa)continue;
   anyForm=true;
-  const auto path=WornModelPath(kind,snapshot.config.position,worn,snapshot.lit);
+  const auto path=EmbeddedModelPath(kind,snapshot.config.position);
   for(auto& model:aa->bipedModels){
    const auto* old=model.GetModel();
    if(!old||std::strcmp(old,path)!=0){model.SetModel(path);if(kind==worn)changed=true;}
@@ -130,10 +142,10 @@ void Apply(bool force=false){
  pending=false;
  if(worn<0){needsRefresh=false;return;}
  if(needsRefresh.load()){
-   // Switch the authored flame model once, after the arm has released.
+   // Rebuild the model only for initial installation or a position change.
    // No per-frame rebuilds, and no actor re-equip or inventory edits.
    nativeLight.Clear();nativeLightActive=false;
-   p->DoReset3D(false);needsRefresh=false;
+   p->DoReset3D(false);needsRefresh=false;flameNextCheck={};
  }
 
 }
@@ -256,6 +268,26 @@ void SyncLight(RE::PlayerCharacter* actor,int kind){
  nativeLightActive=nativeLight.Sync(actor,snapshot.lit&&kind>=0,snapshot.config.position,kind,
     ComputeLightSettings(snapshot.config,snapshot.fuel));
 }
+void UpdateEmbeddedFlame(RE::PlayerCharacter* actor,int kind,bool lit,Clock::time_point now){
+ if(kind==lastFlameKind&&lit==lastFlameLit&&now<flameNextCheck)return;
+ lastFlameKind=kind;lastFlameLit=lit;flameNextCheck=now+std::chrono::milliseconds(260);
+ const auto result=SyncEmbeddedFlame(actor,kind,lit,
+  kind>=0&&kind<2?Form<RE::TESObjectARMO>(armors[kind]):nullptr,
+  kind>=0&&kind<2?Form<RE::TESObjectARMA>(addons[kind]):nullptr);
+ flameStatus=kind<0?FlameStatus::NoLantern:
+  !result.selected?(result.oldMeshes?FlameStatus::OldMesh:FlameStatus::Missing):
+  !lit?FlameStatus::Hidden:result.revealed?FlameStatus::Shown:FlameStatus::Blocked;
+}
+const char* EmbeddedFlameStatus(){
+ switch(flameStatus.load()){
+ case FlameStatus::Missing:return "DWL flame: 0.5.6 mesh not found on worn lantern.";
+ case FlameStatus::OldMesh:return "DWL flame: older mesh is overriding this version.";
+ case FlameStatus::Hidden:return "DWL flame: 0.5.6 mesh found, switched OFF.";
+ case FlameStatus::Shown:return "DWL flame: 0.5.6 mesh found, switched ON.";
+ case FlameStatus::Blocked:return "DWL flame: 0.5.6 mesh found, visibility blocked.";
+ default:return "DWL flame: no lantern equipped.";
+ }
+}
 void Tick(){
  FlushSettings();
  auto* p=RE::PlayerCharacter::GetSingleton();
@@ -323,9 +355,9 @@ void Tick(){
  livearm::Maintain(p->Get3D(false),AnimSafe(p),now);
  AdvanceAction(p,canChange,now);
  lastLanternKind=kind;
+ if(modelChanged||pending.load()||needsRefresh.load())Apply();
  bool visualLit;{std::scoped_lock g(lock);visualLit=worn&&state.lit;}
- if(modelChanged||visualLit!=lastVisualLit||pending.load()||needsRefresh.load())Apply();
- lastVisualLit=visualLit;
+ UpdateEmbeddedFlame(p,kind,visualLit,now);
  SyncLight(p,kind);
  if(gearGesture){
   const auto cue=*gearGesture;
@@ -461,7 +493,7 @@ void __stdcall Render(){
  TextUnformatted(merchantInfo.c_str());
  TextUnformatted(livearm::installed?"One-arm motion: third-person idle, walk and run.":"One-arm motion unavailable: sound and light still work.");
  TextUnformatted(nativeLightActive.load() ? "DWL native light: registered" : "DWL native light: idle");
- TextUnformatted("DWL flame: built into the equipped lit mesh, no separate effect.");
+ TextUnformatted(EmbeddedFlameStatus());
  TextUnformatted(GetModuleHandleW(L"hdtSMP64.dll") ?
   "HDT-SMP DLL loaded. DWL meshes have a ring-pivot rig." :
   "HDT-SMP DLL not loaded. Install the Skyrim SE 1.5.97 build for swing.");
@@ -514,7 +546,7 @@ void RegisterMenu(){
 }
 void ResetTransient(){
  FlushSettings(true);previewHud=false;
- StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;lastVisualLit=false;
+ StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;lastFlameKind=-2;lastFlameLit=false;flameNextCheck={};flameStatus=FlameStatus::NoLantern;
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
  nativeLight.Clear();nativeLightActive=false;
  std::scoped_lock g(lock);
@@ -555,7 +587,7 @@ void Message(SKSE::MessagingInterface::Message* m){if(!m)return;switch(m->type){
    auto* vanilla=RE::TESForm::LookupByID<RE::IngredientItem>(0x000F11C0);
    if(oil&&vanilla){if(const auto* path=vanilla->GetModel();path&&*path)oil->SetModel(path);}
   }
-  {std::scoped_lock g(lock);state.Load(ReadSettings());}break;
+  {int position;{std::scoped_lock g(lock);state.Load(ReadSettings());position=state.config.position;}PrimeModels(position);}break;
  case SKSE::MessagingInterface::kPreLoadGame:ResetTransient();break;
  case SKSE::MessagingInterface::kPostLoadGame:if(m->data)BeginSession();break;
  case SKSE::MessagingInterface::kNewGame:ResetTransient();BeginSession();break;

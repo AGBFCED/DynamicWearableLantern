@@ -43,6 +43,7 @@ struct NiAVObject:NiObject{
  void Update(NiUpdateData&){++updates;}
  bool culled{};
  void SetAppCulled(bool b){culled=b;}
+ bool GetAppCulled() const{return culled;}
 };
 struct NiNode:NiAVObject {
  NiAVObject* childBone{};

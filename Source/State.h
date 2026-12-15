@@ -59,6 +59,10 @@ constexpr const char* WornModelPath(int kind,int pos,int wornKind,bool lit){
  return ModelPath(kind,pos,lit&&kind==wornKind);
 }
 
+// Keep the flame-bearing model loaded. Visibility is switched on the
+// equipped clone, not by asking Skyrim to reload the armor every toggle.
+constexpr const char* EmbeddedModelPath(int kind,int pos){return ModelPath(kind,pos,true);}
+
 struct LightTuning { float radius=380.0f, brightness=1.35f; };
 constexpr LightTuning ComputeLightSettings(Settings s,std::uint32_t fuel){
  s=Normalize(s);

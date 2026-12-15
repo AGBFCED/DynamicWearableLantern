@@ -3,6 +3,7 @@
 #include <RE/Skyrim.h>
 #include <REL/Relocation.h>
 #include "State.h"
+#include "EmbeddedFlame.h"
 
 #include <array>
 #include <cstddef>
@@ -14,6 +15,9 @@ namespace dwl {
 // skin instance rather than a global bone name: SMP may replace/rename it.
 inline RE::BSGeometry* FindFlameVisual(RE::NiAVObject* root,int kind){
  if(!root||kind<0||kind>1)return nullptr;
+ static const RE::BSFixedString ironNew(ironFlameName),nordicNew(nordicFlameName);
+ if(auto* object=root->GetObjectByName(kind==1?nordicNew:ironNew))
+  if(auto* geometry=object->AsGeometry())return geometry;
  static const RE::BSFixedString iron("DWL_Test_DWL_FlameVisual");
  static const RE::BSFixedString nordic("DWL_Nordic_FlameVisual");
  if(auto* object=root->GetObjectByName(kind==1?nordic:iron))return object->AsGeometry();
