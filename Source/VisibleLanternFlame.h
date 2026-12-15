@@ -82,6 +82,17 @@ inline BodyFlameMount ResolveWornFlameMount(RE::PlayerCharacter* actor,int kind,
  return FindLanternBodyMount(actor->Get3D(false),kind);
 }
 
+// The supplied particle group is independent of the donor's spell graph.
+inline void StartSuppliedFlameControllers(RE::NiAVObject* object,float now,unsigned depth=0){
+ if(!object||depth>32)return;
+ unsigned count=0;
+ for(auto* ctl=object->GetControllers();ctl&&count<32;ctl=ctl->GetNext(),++count){
+  if(!ctl->flags.any(RE::NiTimeController::Flag::kManagerControlled))ctl->Start(now);
+ }
+ if(auto* node=object->AsNode())
+  for(const auto& child:node->GetChildren())StartSuppliedFlameControllers(child.get(),now,depth+1);
+}
+
 // A visual-only, unskinned flame. No forms, magic effect, spawned item, DLL hooks
 // or game saves. It is a separate scene object and cannot gate the point light.
 class VisibleLanternFlame {
@@ -92,6 +103,7 @@ class VisibleLanternFlame {
  RE::NiTransform authored{};
  int variant{-1};
  Clock::time_point retry{};
+ float lastAnimTime{};
 
  public:
  void Clear(){
@@ -99,13 +111,14 @@ class VisibleLanternFlame {
    instance->SetAppCulled(true);
    if(instance->parent)instance->parent->DetachChild(instance.get());
   }
-  instance.reset();anchor.reset();variant=-1;retry={};
+  instance.reset();anchor.reset();variant=-1;retry={};lastAnimTime=0.f;
  }
  bool Sync(RE::PlayerCharacter* actor,bool on,int kind,RE::TESObjectARMO* armor,RE::TESObjectARMA* addon){
   if(!on||!actor||kind<0||kind>1){Clear();return false;}
   const auto mount=ResolveWornFlameMount(actor,kind,armor,addon);
   if(!mount.bone){Clear();return false;}
   const auto now=Clock::now();
+  const auto frameTime=RE::Main::QFrameAnimTime();
   if(instance&&(variant!=kind||instance->parent!=mount.bone||anchor.get()!=mount.bone))Clear();
   if(!instance){
    if(now<retry)return false;
@@ -122,6 +135,8 @@ class VisibleLanternFlame {
    mount.bone->AttachChild(node,true);
    if(node->parent!=mount.bone)return false;
    instance.reset(node);anchor.reset(mount.bone);variant=kind;
+   StartSuppliedFlameControllers(instance.get(),frameTime);
+   lastAnimTime=frameTime;
   }
   // Align with the exact pose the rendered cage uses, including the live
   // FSMP matrix (which may be different from the animation node's transform).
@@ -130,7 +145,9 @@ class VisibleLanternFlame {
   const auto desired=*mount.drawPose*fitted*authored;
   instance->local=mount.bone->world.Invert()*desired;
   instance->world=desired;
-  RE::NiUpdateData params{};
+  if(frameTime<lastAnimTime)StartSuppliedFlameControllers(instance.get(),frameTime);
+  lastAnimTime=frameTime;
+  RE::NiUpdateData params{};params.time=frameTime;
   instance->Update(params);
   return true;
  }
