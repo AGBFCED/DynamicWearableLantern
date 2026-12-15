@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include "State.h"
+#include "NativeLanternLight.h"
 #include "SKSEMenuFramework.h"
 
 namespace {
@@ -19,6 +20,8 @@ constexpr auto plugin="DynamicWearableLantern.esp";
 constexpr RE::FormID armorLocal=0x801, addonLocal=0x800, oilLocal=0x80C;
 std::mutex lock;
 Session state;
+NativeLanternLight nativeLight;
+std::atomic_bool nativeLightActive{false};
 Capture capture;
 std::wstring ini;
 std::atomic_bool ready{false}, menuOpen{false}, pending{false}, needsRefresh{false}, sinkReady{false};
@@ -66,6 +69,7 @@ void Apply(bool force=false){
  if(needsRefresh.load()){
    if(!SafeRefresh(p)){pending=true;return;}
    // Experimental: same armor record, request 3D rebuild once. Not a per-frame hook.
+   nativeLight.Clear();nativeLightActive=false;
    p->DoReset3D(false);needsRefresh=false;
  }
 
@@ -91,12 +95,21 @@ bool Refill(RE::PlayerCharacter* p, bool relight){
  Status("Refilled with 1 Lantern Oil.");
  return true;
 }
+void SyncLight(RE::PlayerCharacter* actor,bool worn){
+ bool on;int pos;
+ {std::scoped_lock g(lock);on=state.lit&&worn;pos=state.config.position;}
+ nativeLightActive=nativeLight.Sync(actor,on,pos);
+}
 void Tick(){
  auto* p=RE::PlayerCharacter::GetSingleton();
  const auto now=Clock::now();
  const bool playable=p&&p->Get3D(false)&&!p->IsDead()&&!Paused()&&!menuOpen.load();
  const bool worn=playable&&Worn(p,Armor());
  if(!playable){
+  auto* ui=RE::UI::GetSingleton();
+  if(!p||!p->Get3D(false)||p->IsDead()||!ui||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")){
+   nativeLight.Clear();nativeLightActive=false;
+  }
   std::scoped_lock g(lock);hudPlayable=false;lastTick=now;wasBurning=false;
   return;
  }
@@ -124,6 +137,7 @@ void Tick(){
  if(empty){Status("Lantern out of fuel.");changed=true;}
  {std::scoped_lock g(lock);wasBurning=canChange&&state.lit;}
  if(changed||pending.load()||needsRefresh.load())Apply();
+ SyncLight(p,worn);
 }
 VOID CALLBACK Timer(PVOID,BOOLEAN){
  if(!ready.load()||queued.exchange(true))return;
@@ -211,9 +225,7 @@ void __stdcall Render(){
  char meter[16];std::snprintf(meter,sizeof(meter),"%u%%",static_cast<unsigned>(100ull*active.fuel/Capacity(active.config)));
  ProgressBar(static_cast<float>(active.fuel)/Capacity(active.config),ImVec2(180,0),meter);
  TextUnformatted("Craft Lantern Oil at a forge from Dwarven Oil.");
- TextUnformatted(GetModuleHandleW(L"po3_LightPlacer.dll") ?
-  "Light Placer DLL loaded. DWL light is third-person only." :
-  "Light Placer DLL not loaded. Install the Skyrim SE 1.5.97 build for light.");
+ TextUnformatted(nativeLightActive.load() ? "DWL native light: registered" : "DWL native light: idle");
  TextUnformatted(GetModuleHandleW(L"hdtSMP64.dll") ?
   "HDT-SMP DLL loaded. DWL meshes have a ring-pivot rig." :
   "HDT-SMP DLL not loaded. Install the Skyrim SE 1.5.97 build for swing.");
@@ -256,6 +268,7 @@ void RegisterMenu(){
 }
 void ResetTransient(){
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
+ nativeLight.Clear();nativeLightActive=false;
  std::scoped_lock g(lock);
  capture.Cancel();restore.reset();equipped=false;hudPlayable=false;hudUntil={};lastTick={};wasBurning=false;
 }
