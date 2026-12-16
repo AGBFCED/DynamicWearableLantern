@@ -96,13 +96,13 @@ std::string status="Load a game first.";
 void Status(std::string s){std::scoped_lock g(lock);status=std::move(s);}
 Settings ReadSettings(){
  auto get=[](const wchar_t* k,int d){return static_cast<int>(GetPrivateProfileIntW(L"Runtime",k,GetPrivateProfileIntW(L"DWL",k,d,ini.c_str()),ini.c_str()));};
- return Normalize({get(L"Position",0),get(L"Hotkey",38),get(L"BurnMinutes",30),get(L"AutoRefill",1)!=0,get(L"HudMode",1),get(L"HudSeconds",5),get(L"HudX",1),get(L"HudY",94),get(L"LightRadius",380),get(L"LightBrightness",135),get(L"HudStyle",VanillaHud),get(L"HudScale",100),get(L"HudLabel",1)!=0,get(L"HudPercent",1)!=0});
+ return Normalize({get(L"Position",0),get(L"Hotkey",38),get(L"BurnMinutes",30),get(L"AutoRefill",1)!=0,get(L"HudMode",1),get(L"HudSeconds",5),get(L"HudX",1),get(L"HudY",94),get(L"LightRadius",380),get(L"LightBrightness",135),get(L"HudStyle",VanillaHud),get(L"HudScale",100),get(L"HudLabel",1)!=0,get(L"HudPercent",1)!=0,get(L"HudLength",100),get(L"HudHeight",100)});
 }
 bool WriteSettings(Settings s){
  std::wstring section;
  auto put=[&](const wchar_t* k,int value){section+=k;section+=L'=';section+=std::to_wstring(value);section.push_back(L'\0');};
  put(L"Position",s.position);put(L"Hotkey",s.hotkey);put(L"BurnMinutes",s.burnMinutes);
- put(L"AutoRefill",s.autoRefill);put(L"HudMode",s.hudMode);put(L"HudSeconds",s.hudSeconds);put(L"HudX",s.hudX);put(L"HudY",s.hudY);put(L"LightRadius",s.lightRadius);put(L"LightBrightness",s.lightBrightness);put(L"HudStyle",s.hudStyle);put(L"HudScale",s.hudScale);put(L"HudLabel",s.hudLabel);put(L"HudPercent",s.hudPercent);section.push_back(L'\0');
+ put(L"AutoRefill",s.autoRefill);put(L"HudMode",s.hudMode);put(L"HudSeconds",s.hudSeconds);put(L"HudX",s.hudX);put(L"HudY",s.hudY);put(L"LightRadius",s.lightRadius);put(L"LightBrightness",s.lightBrightness);put(L"HudStyle",s.hudStyle);put(L"HudScale",s.hudScale);put(L"HudLabel",s.hudLabel);put(L"HudPercent",s.hudPercent);put(L"HudLength",s.hudLength);put(L"HudHeight",s.hudHeight);section.push_back(L'\0');
  return WritePrivateProfileSectionW(L"Runtime",section.c_str(),ini.c_str())!=0;
 }
 void QueueMountPreview();
@@ -606,9 +606,12 @@ void __stdcall Render(){
  const char* skins[]={"Now using: Vanilla","Now using: Nordic","Now using: Custom"};
  TextUnformatted(skins[Normalize(draft).hudStyle]);
  const bool sizeChanged=SliderInt("HUD size",&draft.hudScale,25,200,"%d%%");
+ const bool lengthChanged=SliderInt("HUD gauge length",&draft.hudLength,30,250,"%d%%");
+ const bool heightChanged=SliderInt("HUD gauge height",&draft.hudHeight,25,300,"%d%%");
+ if(Button("Reset gauge dimensions")){draft.hudLength=100;draft.hudHeight=100;previewHud=true;}
  const bool textChanged=Checkbox("Show HUD text (title / ON / OFF)",&draft.hudLabel);
  const bool valueChanged=Checkbox("Show fuel percentage",&draft.hudPercent);
- if(sizeChanged||textChanged||valueChanged)previewHud=true;
+ if(sizeChanged||lengthChanged||heightChanged||textChanged||valueChanged)previewHud=true;
  if(Button("Reload HUD style")){ReloadHudTheme();previewHud=true;}
  bool styleLoaded;{std::scoped_lock g(lock);styleLoaded=loadedHudTheme;}
  if(draft.hudStyle==CustomHud)TextUnformatted(styleLoaded?"Custom theme: SKSE/Plugins/DWL_HUD.ini":"Custom theme: defaults (DWL_HUD.ini missing, empty or too large)");
@@ -642,7 +645,7 @@ void __stdcall DrawHud(){
  {
   std::scoped_lock g(lock);
   if(!preview&&(menuOpen.load()||!ready.load()||!ShowHud(state.config,equipped,hudPlayable,Clock::now()<hudUntil)))return;
-  view=state;theme=HudThemeFor(view.config.hudStyle,hudTheme);
+  view=state;theme=ResizeFuelGauge(HudThemeFor(view.config.hudStyle,hudTheme),view.config.hudLength,view.config.hudHeight);
   if(!preview&&view.config.hudMode==EventOnly)opacity=EventOpacity(
    std::chrono::duration_cast<std::chrono::milliseconds>(hudUntil-Clock::now()).count());
  }
@@ -676,12 +679,13 @@ void __stdcall DrawHud(){
   }
   return;
  }
- const auto b=static_cast<float>(theme.border),w=static_cast<float>(theme.width),h=static_cast<float>(theme.height);
- if(b>0)rect(0,0,w,h,theme.frame,static_cast<float>(theme.radius));
- rect(b,b,w-b,h-b,theme.card,std::max(0.0f,theme.radius-b));
+ const auto b=static_cast<float>(theme.border),w=static_cast<float>(theme.width);
  const auto inset=std::max(static_cast<float>(theme.padding),b+1.0f);
  const auto top=static_cast<float>(theme.barY),bottom=top+theme.barHeight;
- rect(inset,top,w-inset,bottom,theme.track,static_cast<float>(theme.barRadius));
+ // Custom retains its title backdrop; the gauge row has no empty paint.
+ const auto titleBottom=std::max(0.f,top-1.f);
+ if(b>0&&titleBottom>b)rect(0,0,w,titleBottom,theme.frame,static_cast<float>(theme.radius));
+ if(titleBottom>b*2.f)rect(b,b,w-b,titleBottom-b,theme.card,std::max(0.0f,theme.radius-b));
  if(fraction>0.0f)rect(inset,top,inset+(w-2.0f*inset)*fraction,bottom,
   fraction<0.2f?theme.warning:theme.fill,static_cast<float>(theme.barRadius));
  const auto y=static_cast<float>(theme.textY);
