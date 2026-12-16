@@ -16,8 +16,13 @@ namespace dwl {
 // The flame is skinned only to the lantern's swing bone. Use the mesh's
 // skin instance rather than a global bone name: SMP may replace/rename it.
 inline RE::BSGeometry* FindFlameVisual(RE::NiAVObject* root,int kind){
- const int rig=LanternRig(kind);
+ const int rig=PresentationRig(kind);
  if(!root||rig<0)return nullptr;
+ if(rig==2){
+  static const RE::BSFixedString held(heldFlameName);
+  if(auto* object=root->GetObjectByName(held))return object->AsGeometry();
+  return nullptr;
+ }
  static const RE::BSFixedString ironNew(ironFlameName),nordicNew(nordicFlameName);
  if(auto* object=root->GetObjectByName(rig==1?nordicNew:ironNew))
   if(auto* geometry=object->AsGeometry())return geometry;
@@ -44,6 +49,18 @@ inline FlameMount FindFlameMount(RE::NiAVObject* root,int kind){
 // Keep the renderer serviceable during actor/armor 3D rebuilds and with
 // custom meshes whose skin shape cannot be resolved. These are the tested
 // placement offsets used in the 0.4.9 renderer, not a light on the player origin.
+inline bool IsVerifiedLeftMount(RE::NiNode* bone){
+ bool shield=false,left=false;
+ for(unsigned depth=0;bone&&depth<24;++depth){
+  const char* label=bone->name.c_str();
+  const std::string_view name=label?label:"";
+  if(name=="NPC R Hand [RHnd]"||name=="NPC R Forearm [RLar]"||name=="NPC R UpperArm [RUar]")return false;
+  shield|=name=="SHIELD";
+  left|=name=="NPC L Hand [LHnd]"||name=="NPC L Forearm [LLar]"||name=="NPC L UpperArm [LUar]";
+  bone=bone->parent;
+ }
+ return shield&&left;
+}
 struct LightOffset {float x,y,z;};
 inline constexpr std::array<LightOffset,3> kModelFlame{{
  {16.164f,-9.882f,62.681f},{12.5981f,7.7024f,62.7505f},{-12.5981f,7.7024f,62.7505f}
@@ -163,7 +180,7 @@ public:
   const float brightness=FlickeredBrightness(tuning.brightness);
   if(d.fade!=brightness)d.fade=brightness;
  }
- bool Sync(RE::PlayerCharacter* actor,bool on,int pos,int kind=0,LightTuning tuning={}){
+ bool Sync(RE::PlayerCharacter* actor,bool on,int pos,int kind=0,LightTuning tuning={},RE::NiAVObject* heldClone=nullptr){
   if(!on||!actor||pos<0||pos>=3){Clear();return false;}
   auto* root=actor->Get3D(false);
   auto* parentCell=actor->GetParentCell();
@@ -171,7 +188,17 @@ public:
   auto* world=render::MainShadowScene();
   if(!world){Clear();return false;}
 
-  const auto mount=ResolveFlameMount(root,kind,pos);
+  FlameMount mount{};
+  if(IsHeldKind(kind)){
+   // No waist or actor-origin fallback for a held item: fail dark until the
+   // exact shield clone and its actual skinned flame have loaded.
+   static const RE::BSFixedString hand("NPC L Hand [LHnd]");
+   auto* location=root->GetObjectByName(hand);
+   if(location&&heldClone){
+    const auto candidate=FindFlameMount(heldClone,kind);
+    if(IsVerifiedLeftMount(candidate.bone)&&PlausibleFlameMount(candidate,location->world.translate))mount=candidate;
+   }
+  }else mount=ResolveFlameMount(root,kind,pos);
   auto* socket=mount.bone;
   if(!socket){Clear();return false;}
   const auto cellID=parentCell->GetFormID();
@@ -189,7 +216,7 @@ public:
   next->name="DWL_NativeLanternPoint";
   auto& data=next->GetLightRuntimeData();
   data.ambient=RE::NiColor{0.0f,0.0f,0.0f};
-  const auto tint=LanternTint(kind);
+  const auto tint=LanternTint(HeldFamily(kind));
   data.diffuse=RE::NiColor{tint.r,tint.g,tint.b};
   data.radius=RE::NiPoint3{tuning.radius,tuning.radius,0.0f};
   data.fade=FlickeredBrightness(tuning.brightness);

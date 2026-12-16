@@ -21,6 +21,7 @@
 #include "NativeLanternLight.h"
 #include "MountPlacement.h"
 #include "EmbeddedFlame.h"
+#include "HeldLantern.h"
 #include "SKSEMenuFramework.h"
 
 namespace {
@@ -72,7 +73,7 @@ const char* MountFeedbackText(){
  }
 }
 std::atomic_bool queued{false}, refillRequested{false}, actionPending{false}, equipmentDirty{false}, gearPending{false};
-struct GearGesture {MotionVerb verb;int kind;Clock::time_point earliest,expires;};
+struct GearGesture {MotionVerb verb;int kind;bool held;Clock::time_point earliest,expires;};
 std::optional<GearGesture> gearGesture;
 bool deferredToggle=false;
 std::atomic_uint timerPulse{0};
@@ -146,6 +147,12 @@ template<class T>T* Form(RE::FormID id){
 }
 int WornLantern(RE::PlayerCharacter* player){
  if(!player)return -1;
+ for(int kind=kLanternKinds;kind<2*kLanternKinds;++kind){
+  if(auto* armor=Form<RE::TESObjectARMO>(PresentationArmor(kind));armor&&player->GetWornArmor(armor->GetFormID())==armor){
+   auto* clone=FindHeldClone(player,armor,Form<RE::TESObjectARMA>(PresentationAddon(kind)));
+   if(clone&&IsVerifiedLeftMount(FindFlameMount(clone,kind).bone))return kind;
+  }
+ }
  for(int kind=0;kind<kLanternKinds;++kind){
   if(auto* armor=Form<RE::TESObjectARMO>(lanternFamilies[kind].armor);armor&&player->GetWornArmor(armor->GetFormID())==armor)return kind;
  }
@@ -183,7 +190,7 @@ void Apply(bool force=false){
  }
  if(!anyForm){Status("DWL ESP / forms missing. Check mod installation.");needsRefresh=false;return;}
  const int pos=snapshot.config.position;
- if(worn<0){needsRefresh=false;mountAttemptKind=-1;mountFeedback=MountFeedback::Unworn;return;}
+ if(worn<0||IsHeldKind(worn)){needsRefresh=false;mountAttemptKind=-1;mountFeedback=MountFeedback::Unworn;return;}
  if(changed||force||mountAttemptKind!=worn||mountAttemptPosition!=pos){
   mountAttemptKind=worn;mountAttemptPosition=pos;mountAttempt=MountAttempt::Fresh;
  }
@@ -236,16 +243,16 @@ bool AnimSafe(RE::PlayerCharacter* actor){
  auto* camera=RE::PlayerCamera::GetSingleton();
  return camera&&!camera->IsInFirstPerson();
 }
-bool StartArmMotion(RE::PlayerCharacter* actor,int position,MotionVerb verb){
- return AnimSafe(actor)&&livearm::Begin(actor->Get3D(false),position,verb,Clock::now());
+bool StartArmMotion(RE::PlayerCharacter* actor,int position,MotionVerb verb,bool held=false){
+ return AnimSafe(actor)&&livearm::Begin(actor->Get3D(false),held||IsHeldKind(WornLantern(actor))?kHeldArmPosition:position,verb,Clock::now());
 }
 void DropGearGesture(){gearGesture.reset();gearPending=false;}
 class EquipListener final:public RE::BSTEventSink<RE::TESEquipEvent>{
  public:
  RE::BSEventNotifyControl ProcessEvent(const RE::TESEquipEvent* e,RE::BSTEventSource<RE::TESEquipEvent>*) override{
   if(!e||!ready.load()||e->actor.get()!=RE::PlayerCharacter::GetSingleton())return RE::BSEventNotifyControl::kContinue;
-  for(const auto& family:lanternFamilies){
-   if(auto* armor=Form<RE::TESObjectARMO>(family.armor);armor&&armor->GetFormID()==e->baseObject){
+  for(int id=0;id<2*kLanternKinds;++id){
+   if(auto* armor=Form<RE::TESObjectARMO>(PresentationArmor(id));armor&&armor->GetFormID()==e->baseObject){
     equipmentDirty.store(true);break;
    }
   }
@@ -327,15 +334,29 @@ bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
 }
 void SyncLight(RE::PlayerCharacter* actor,int kind){
  Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
+ auto* clone=IsHeldKind(kind)?FindHeldClone(actor,Form<RE::TESObjectARMO>(PresentationArmor(kind)),
+  Form<RE::TESObjectARMA>(PresentationAddon(kind))):nullptr;
  nativeLightActive=nativeLight.Sync(actor,snapshot.lit&&kind>=0,snapshot.config.position,kind,
-    ComputeLightSettings(snapshot.config,snapshot.fuel));
+    ComputeLightSettings(snapshot.config,snapshot.fuel),clone);
 }
 void UpdateEmbeddedFlame(RE::PlayerCharacter* actor,int kind,bool lit,Clock::time_point now){
  if(kind==lastFlameKind&&lit==lastFlameLit&&now<flameNextCheck)return;
  lastFlameKind=kind;lastFlameLit=lit;flameNextCheck=now+std::chrono::milliseconds(260);
+ if(IsHeldKind(kind)&&actor){
+  // Clear other DWL flame shapes in this actor's worn 3D before showing
+  // the selected held clone. No native torch and no second oil/light.
+  EmbeddedFlameResult cleared;
+  const auto hide=[&](bool first){
+   if(const auto& biped=actor->GetBiped(first);biped)
+    for(const auto& part:biped->objects)if(part.partClone)ScanEmbedded(part.partClone.get(),-1,false,cleared);
+   ScanEmbedded(actor->Get3D(first),-1,false,cleared);
+  };
+  hide(false);
+  if(auto* first=actor->Get3D(true);first&&first!=actor->Get3D(false))hide(true);
+ }
  const auto result=SyncEmbeddedFlame(actor,kind,lit,
-  ValidLanternKind(kind)?Form<RE::TESObjectARMO>(lanternFamilies[kind].armor):nullptr,
-  ValidLanternKind(kind)?Form<RE::TESObjectARMA>(lanternFamilies[kind].addon):nullptr);
+  ValidPresentation(kind)?Form<RE::TESObjectARMO>(PresentationArmor(kind)):nullptr,
+  ValidPresentation(kind)?Form<RE::TESObjectARMA>(PresentationAddon(kind)):nullptr);
  flameStatus=kind<0?FlameStatus::NoLantern:
   !result.selected?(result.oldMeshes?FlameStatus::OldMesh:FlameStatus::Missing):
   !lit?FlameStatus::Hidden:result.revealed?FlameStatus::Shown:FlameStatus::Blocked;
@@ -371,7 +392,7 @@ void Tick(){
  const bool worn=kind>=0;
  if(!playable){
   if(action.active())StopAction(true);
-  livearm::Cancel();deferredToggle=false;
+  livearm::Cancel();livearm::SetHold(nullptr,false);deferredToggle=false;
   auto* ui=RE::UI::GetSingleton();
   if(!p||!p->Get3D(false)||p->IsDead()||!ui||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")){
    nativeLight.Clear();nativeLightActive=false;
@@ -390,6 +411,7 @@ void Tick(){
  const int previous=lastLanternKind;
  const bool modelChanged=kind!=previous;
  const bool switched=kind>=0&&previous>=0&&modelChanged;
+ const bool sameLanternTransfer=switched&&HeldFamily(kind)==HeldFamily(previous);
  const auto gearVerb=EquipmentGesture(previous,kind,equipObserved,equipmentDirty.exchange(false));
  equipObserved=true;
  if(modelChanged){
@@ -401,7 +423,7 @@ void Tick(){
   DropGearGesture();
   if(gearVerb){
    const auto settle=std::chrono::milliseconds(*gearVerb==MotionVerb::Equip?160:90);
-   gearGesture=GearGesture{*gearVerb,kind,now+settle,now+std::chrono::milliseconds(1300)};
+   gearGesture=GearGesture{*gearVerb,kind,IsHeldKind(kind)||(*gearVerb==MotionVerb::Unequip&&IsHeldKind(previous)),now+settle,now+std::chrono::milliseconds(1300)};
    gearPending=true;
   }
  }
@@ -413,7 +435,7 @@ void Tick(){
   std::scoped_lock g(lock);
   hudPlayable=true;
   if(worn&&(!equipped||switched))RevealHud(now);
-  if((switched||(!worn&&equipped))&&state.lit){state.lit=false;}
+  if(((switched&&!sameLanternTransfer)||(!worn&&equipped))&&state.lit){state.lit=false;}
   equipped=worn;
   if(canChange&&wasBurning){
    const auto before=state.fuel;
@@ -436,6 +458,7 @@ void Tick(){
  {std::scoped_lock g(lock);wasBurning=canChange&&state.lit;}
  if(empty&&action.action==ActionCue::Snuff)StopAction(true);
  livearm::Maintain(p->Get3D(false),AnimSafe(p),now);
+ livearm::SetHold(p->Get3D(false),IsHeldKind(kind)&&AnimSafe(p));
  AdvanceAction(p,canChange,now);
  lastLanternKind=kind;
  if(modelChanged||pending.load()||needsRefresh.load())Apply();
@@ -448,7 +471,7 @@ void Tick(){
   else if(now>=cue.earliest&&!livearm::Active()&&AnimSafe(p)&&!needsRefresh.load()){
    int position;{std::scoped_lock g(lock);position=state.config.position;}
    DropGearGesture();
-   StartArmMotion(p,position,cue.verb);
+   StartArmMotion(p,position,cue.verb,cue.held);
   }
  }
  if(deferredToggle&&canChange&&!action.active()&&!livearm::Active()&&!gearGesture){
@@ -593,6 +616,8 @@ void __stdcall Render(){
  char meter[16];std::snprintf(meter,sizeof(meter),"%u%%",FuelPercent(active.fuel,active.config));
  ProgressBar(static_cast<float>(active.fuel)/Capacity(active.config),ImVec2(180,0),meter);
  TextUnformatted("Buy Lantern Oil at general-goods stores or craft it at a forge.");
+ if(Form<RE::TESObjectARMO>(kHeldArmorLocal))
+  TextUnformatted("Experimental: craft a hand lantern at a forge. Uses the left shield slot and the same fuel.");
  const auto merchantInfo=std::string("General merchant stock bases linked: ")+std::to_string(stockedVendorBases.load());
  TextUnformatted(merchantInfo.c_str());
  TextUnformatted(livearm::installed?"One-arm motion: third-person idle, walk and run.":"One-arm motion unavailable: sound and light still work.");
@@ -623,6 +648,12 @@ void __stdcall DrawHud(){
  const auto xy=[=](float x,float y){return ImVec2(anchor.x+x*scale,anchor.y+y*scale);};
  const float fraction=std::clamp(static_cast<float>(view.fuel)/Capacity(view.config),0.f,1.f);
  const auto color=[opacity](HudColor c){return IM_COL32(c.r,c.g,c.b,static_cast<unsigned>(c.a*opacity));};
+ const auto labelAt=[&](float x,float y,HudColor ink,const std::string& label){
+  if(GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddText_FontPtr"))
+   ImDrawListManager::AddText(draw,nullptr,13.f*scale,xy(x,y),color(ink),label.c_str());
+  else
+   ImDrawListManager::AddText(draw,xy(x,y),color(ink),label.c_str());
+ };
  const auto rect=[&](float x1,float y1,float x2,float y2,HudColor c,float r){
   ImDrawListManager::AddRectFilled(draw,xy(x1,y1),xy(x2,y2),color(c),r*scale,0);
  };
@@ -631,8 +662,8 @@ void __stdcall DrawHud(){
   const auto label=HudReadout(view.config.hudLabel,view.config.hudPercent,theme,view.lit,FuelPercent(view.fuel,view.config));
   const float labelX=view.config.hudStyle==NordicHud?static_cast<float>(theme.padding):25.f;
   if(!label.empty()){
-   ImDrawListManager::AddText(draw,xy(labelX+1,3),color(HudColor{0,0,0,230}),label.c_str());
-   ImDrawListManager::AddText(draw,xy(labelX,2),color(theme.label),label.c_str());
+   labelAt(labelX+1,3,HudColor{0,0,0,230},label);
+   labelAt(labelX,2,theme.label,label);
   }
   return;
  }
@@ -652,7 +683,7 @@ void __stdcall DrawHud(){
  }
  const auto label=HudReadout(theme.showText&&view.config.hudLabel,view.config.hudPercent,theme,view.lit,FuelPercent(view.fuel,view.config));
  if(!label.empty()){
-  ImDrawListManager::AddText(draw,xy(inset+(theme.icon?16.0f:0.0f),y),color(theme.label),label.c_str());
+  labelAt(inset+(theme.icon?16.0f:0.0f),y,theme.label,label);
  }
 }
 void RegisterMenu(){
@@ -672,7 +703,7 @@ void RegisterMenu(){
  SKSEMenuFramework::SetSection("Dynamic Wearable Lantern");SKSEMenuFramework::AddSectionItem("Lantern settings",Render);
 }
 void ResetTransient(){
- FlushSettings(true);previewHud=false;
+ FlushSettings(true);previewHud=false;livearm::SetHold(nullptr,false);
  StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;lastFlameKind=-2;lastFlameLit=false;flameNextCheck={};flameStatus=FlameStatus::NoLantern;
  mountAttemptKind=mountAttemptPosition=-1;mountFeedback=MountFeedback::Unworn;
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;

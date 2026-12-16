@@ -5,6 +5,8 @@
 #include <chrono>
 #include <memory>
 #include "LanternArms.h"
+#include "HeldLantern.h"
+#include "HeldMotion.h"
 
 namespace dwl::livearm {
 using Clock=std::chrono::steady_clock;
@@ -16,7 +18,8 @@ struct Gesture {
  MotionVerb verb{};
 };
 inline std::atomic<std::shared_ptr<const Gesture>> current;
-inline std::atomic_bool live{false};
+inline std::atomic_bool live{false},holdLive{false};
+inline std::atomic<std::shared_ptr<const Gesture>> holdPose;
 inline std::uintptr_t expectedNodeVTable{};
 inline std::atomic_bool installed{false};
 
@@ -28,18 +31,25 @@ inline thread_local RE::NiNode* inside{};
 
 template<class Next>
 void WithGesture(RE::NiNode* node,Next&& next){
- if(!live.load(std::memory_order_relaxed)||inside==node){next();return;}
+ if((!live.load(std::memory_order_relaxed)&&!holdLive.load(std::memory_order_relaxed))||inside==node){next();return;}
  auto gesture=current.load(std::memory_order_acquire);
- if(!gesture){next();return;}
- const auto found=std::find(gesture->chain.begin(),gesture->chain.end(),node);
- if(found==gesture->chain.end()){next();return;}
+ auto hold=holdPose.load(std::memory_order_acquire);
+ const auto locate=[node](const auto& g){if(!g)return -1;
+  const auto found=std::find(g->chain.begin(),g->chain.end(),node);
+  return found==g->chain.end()?-1:static_cast<int>(found-g->chain.begin());
+ };
+ const int g=locate(gesture),h=locate(hold);
+ if(g<0&&h<0){next();return;}
  const auto now=Clock::now();
- const float t=std::chrono::duration<float,std::milli>(now-gesture->start).count()/MotionMs(gesture->verb);
- if(t<=0.f||t>=1.f){next();return;}
+ const float t=g<0?0.f:std::chrono::duration<float,std::milli>(now-gesture->start).count()/MotionMs(gesture->verb);
+ const bool staged=g>=0&&t>0.f&&t<1.f;
+ if(!staged&&h<0){next();return;}
  const auto base=node->local.rotate;
  M m{};
  for(std::size_t y=0;y<3;++y)for(std::size_t x=0;x<3;++x)m[y][x]=base.entry[y][x];
- const auto rotation=OverlayArm(m,gesture->position,gesture->verb,found-gesture->chain.begin(),t);
+ const bool held=(!staged||gesture->position==kHeldArmPosition);
+ const auto rotation=held?OverlayHeldArm(m,staged?g:h,staged?gesture->verb:MotionVerb::Ignite,staged?t:0.f,h>=0):
+   OverlayArm(m,gesture->position,gesture->verb,g,t);
  auto* prior=inside;
  inside=node;
  for(std::size_t y=0;y<3;++y)for(std::size_t x=0;x<3;++x)node->local.rotate.entry[y][x]=rotation[y][x];
@@ -78,16 +88,32 @@ inline void Cancel(){
  current.store({},std::memory_order_release);
 }
 inline bool Active(){return live.load(std::memory_order_acquire);}
-inline bool Begin(RE::NiAVObject* root,int position,MotionVerb verb,Clock::time_point now){
- if(!installed||!root||Active())return false;
- Gesture g{root,{},now,position,verb};
- const auto& names=ArticulatedArm(position);
+inline bool ResolveChain(Gesture& g){
+ const auto& names=g.position==kHeldArmPosition?LeftArmNames:ArticulatedArm(g.position);
+ auto* root=g.root;
  for(unsigned i=0;i<g.chain.size();++i){
   if(auto* object=root->GetObjectByName(RE::BSFixedString(names[i])))g.chain[i]=object->AsNode();
   // Do not assume a replacement node subclass dispatches the SE NiNode slots.
   if(!g.chain[i]||*reinterpret_cast<const std::uintptr_t*>(g.chain[i])!=expectedNodeVTable)return false;
  }
- if(g.chain[0]==g.chain[1]||g.chain[1]==g.chain[2]||g.chain[0]==g.chain[2])return false;
+ return g.chain[0]!=g.chain[1]&&g.chain[1]!=g.chain[2]&&g.chain[0]!=g.chain[2];
+}
+inline void SetHold(RE::NiAVObject* root,bool enabled){
+ if(!enabled||!installed||!root){
+  holdLive.store(false,std::memory_order_release);
+  holdPose.store({},std::memory_order_release);return;
+ }
+ auto currentHold=holdPose.load(std::memory_order_acquire);
+ if(currentHold&&currentHold->root==root)return;
+ Gesture g{root,{},Clock::now(),kHeldArmPosition,MotionVerb::Ignite};
+ if(!ResolveChain(g)){SetHold(nullptr,false);return;}
+ holdPose.store(std::make_shared<const Gesture>(g),std::memory_order_release);
+ holdLive.store(true,std::memory_order_release);
+}
+inline bool Begin(RE::NiAVObject* root,int position,MotionVerb verb,Clock::time_point now){
+ if(!installed||!root||Active())return false;
+ Gesture g{root,{},now,position,verb};
+ if(!ResolveChain(g))return false;
  current.store(std::make_shared<const Gesture>(g),std::memory_order_release);
  live.store(true,std::memory_order_release);
  return true;

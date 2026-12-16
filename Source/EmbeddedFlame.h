@@ -3,14 +3,17 @@
 #include <cstdint>
 #include <string_view>
 #include "State.h"
+#include "HeldLantern.h"
 
 namespace dwl {
 inline constexpr auto ironFlameName = "DWL_Iron_EmbeddedFlame056";
 inline constexpr auto nordicFlameName = "DWL_Nordic_EmbeddedFlame056";
+inline constexpr auto heldFlameName = "DWL_Held_EmbeddedFlame";
 
 inline int EmbeddedFlameKind(std::string_view n){
  if(n.find(ironFlameName)!=n.npos)return 0;
  if(n.find(nordicFlameName)!=n.npos)return 1;
+ if(n.find(heldFlameName)!=n.npos)return 2;
  return -1;
 }
 struct EmbeddedFlameResult {
@@ -30,7 +33,7 @@ inline void ScanEmbedded(RE::NiAVObject* object,int kind,bool lit,EmbeddedFlameR
  std::string_view name(label);
  const int flavor=EmbeddedFlameKind(name);
  if(flavor>=0){
-  const int rig=LanternRig(kind);
+  const int rig=PresentationRig(kind);
   const bool show=lit&&rig==flavor;
   object->SetAppCulled(!show);
   if(rig==flavor){++result.selected;if(!object->GetAppCulled())++result.revealed;}
@@ -41,6 +44,15 @@ inline void ScanEmbedded(RE::NiAVObject* object,int kind,bool lit,EmbeddedFlameR
 }
 // Prefer the installed slot's actual clone. Some equipment trees are mounted
 // below the actor, but others aren't reached by the usual name search.
+inline RE::NiAVObject* FindHeldClone(RE::PlayerCharacter* actor,RE::TESObjectARMO* armor,RE::TESObjectARMA* addon){
+ if(!actor||!armor||!addon)return nullptr;
+ const auto& biped=actor->GetBiped(false);
+ if(!biped)return nullptr;
+ for(const auto& part:biped->objects){
+  if(part.partClone&&part.item==armor&&part.addon==addon)return part.partClone.get();
+ }
+ return nullptr;
+}
 inline EmbeddedFlameResult SyncEmbeddedFlame(RE::PlayerCharacter* actor,int kind,bool lit,
                                              RE::TESObjectARMO* armor,RE::TESObjectARMA* addon){
  EmbeddedFlameResult result;
@@ -53,7 +65,7 @@ inline EmbeddedFlameResult SyncEmbeddedFlame(RE::PlayerCharacter* actor,int kind
     ScanEmbedded(part.partClone.get(),kind,lit,pass);
    }
   }
-  if(!pass.selected)ScanEmbedded(actor->Get3D(first),kind,lit,pass);
+  if(!pass.selected&&!IsHeldKind(kind))ScanEmbedded(actor->Get3D(first),kind,lit,pass);
   result.Merge(pass);
  };
  scan(false);
