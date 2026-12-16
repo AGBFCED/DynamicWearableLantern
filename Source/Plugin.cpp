@@ -19,6 +19,7 @@
 #include "LiveArmOverlay.h"
 #include "MerchantStock.h"
 #include "NativeLanternLight.h"
+#include "RigidHeldDisplay.h"
 #include "MountPlacement.h"
 #include "EmbeddedFlame.h"
 #include "HeldLantern.h"
@@ -33,6 +34,8 @@ std::atomic_size_t stockedVendorBases{0};
 std::mutex lock,settingsIO;
 Session state;
 NativeLanternLight nativeLight;
+RigidHeldDisplay rigidDisplay;
+std::atomic<RigidHeldDisplay::Status> rigidStatus{RigidHeldDisplay::Status::Off};
 std::atomic_bool nativeLightActive{false}, frameworkInput{false}, previewHud{false};
 enum class FlameStatus{NoLantern,Missing,OldMesh,Hidden,Shown,Blocked};
 std::atomic<FlameStatus> flameStatus{FlameStatus::NoLantern};
@@ -84,13 +87,13 @@ std::string status="Load a game first.";
 void Status(std::string s){std::scoped_lock g(lock);status=std::move(s);}
 Settings ReadSettings(){
  auto get=[](const wchar_t* k,int d){return static_cast<int>(GetPrivateProfileIntW(L"Runtime",k,GetPrivateProfileIntW(L"DWL",k,d,ini.c_str()),ini.c_str()));};
- return Normalize({get(L"Position",0),get(L"Hotkey",38),get(L"BurnMinutes",30),get(L"AutoRefill",1)!=0,get(L"HudMode",1),get(L"HudSeconds",5),get(L"HudX",1),get(L"HudY",94),get(L"LightRadius",380),get(L"LightBrightness",135),get(L"HudStyle",VanillaHud),get(L"HudScale",100),get(L"HudLabel",1)!=0,get(L"HudPercent",1)!=0,get(L"HudLength",100),get(L"HudHeight",100)});
+ return Normalize({get(L"Position",0),get(L"Hotkey",38),get(L"BurnMinutes",30),get(L"AutoRefill",1)!=0,get(L"HudMode",1),get(L"HudSeconds",5),get(L"HudX",1),get(L"HudY",94),get(L"LightRadius",380),get(L"LightBrightness",135),get(L"HudStyle",VanillaHud),get(L"HudScale",100),get(L"HudLabel",1)!=0,get(L"HudPercent",1)!=0,get(L"HudLength",100),get(L"HudHeight",100),get(L"RigidHeldBody",1)!=0});
 }
 bool WriteSettings(Settings s){
  std::wstring section;
  auto put=[&](const wchar_t* k,int value){section+=k;section+=L'=';section+=std::to_wstring(value);section.push_back(L'\0');};
  put(L"Position",s.position);put(L"Hotkey",s.hotkey);put(L"BurnMinutes",s.burnMinutes);
- put(L"AutoRefill",s.autoRefill);put(L"HudMode",s.hudMode);put(L"HudSeconds",s.hudSeconds);put(L"HudX",s.hudX);put(L"HudY",s.hudY);put(L"LightRadius",s.lightRadius);put(L"LightBrightness",s.lightBrightness);put(L"HudStyle",s.hudStyle);put(L"HudScale",s.hudScale);put(L"HudLabel",s.hudLabel);put(L"HudPercent",s.hudPercent);put(L"HudLength",s.hudLength);put(L"HudHeight",s.hudHeight);section.push_back(L'\0');
+ put(L"AutoRefill",s.autoRefill);put(L"HudMode",s.hudMode);put(L"HudSeconds",s.hudSeconds);put(L"HudX",s.hudX);put(L"HudY",s.hudY);put(L"LightRadius",s.lightRadius);put(L"LightBrightness",s.lightBrightness);put(L"HudStyle",s.hudStyle);put(L"HudScale",s.hudScale);put(L"HudLabel",s.hudLabel);put(L"HudPercent",s.hudPercent);put(L"HudLength",s.hudLength);put(L"HudHeight",s.hudHeight);put(L"RigidHeldBody",s.rigidHeldBody);section.push_back(L'\0');
  return WritePrivateProfileSectionW(L"Runtime",section.c_str(),ini.c_str())!=0;
 }
 void QueueMountPreview();
@@ -441,7 +444,7 @@ void TraceCamera(RE::PlayerCharacter* actor,int kind,Clock::time_point now){
   if(auto folder=SKSE::log::log_directory()){
    cameraTrace.open(*folder/"DWL-camera.csv",std::ios::out|std::ios::trunc);
    if(cameraTrace){
-    cameraTrace<<"ms,view,weapon_drawn,kind,held_equipped,held_clone,trace_kind,matched_clone,nonflame_shapes,culled_shapes,nearest_bound_center,nearest_bound_surface,clone_epoch,on_player_tree,clone_app_culled,ancestor_app_culled,clone_in_frustum,shapes_in_frustum,flame_skin,verified_left,grip_matches,grip_calls,grip_fits,crown_to_hand,paused,right_weapon_type,left_item_present\n";
+    cameraTrace<<"ms,view,weapon_drawn,kind,held_equipped,held_clone,trace_kind,matched_clone,nonflame_shapes,culled_shapes,nearest_bound_center,nearest_bound_surface,clone_epoch,on_player_tree,clone_app_culled,ancestor_app_culled,clone_in_frustum,shapes_in_frustum,flame_skin,verified_left,grip_matches,grip_calls,grip_fits,crown_to_hand,paused,right_weapon_type,left_item_present,rigid_body_status\n";
     cameraTraceStart=now;cameraTraceNext={};priorTracedClone=nullptr;traceCloneEpoch=0;
     livearm::gripCalls=0;livearm::gripFits=0;livearm::traceGrip=true;
    }
@@ -528,7 +531,7 @@ void TraceCamera(RE::PlayerCharacter* actor,int kind,Clock::time_point now){
   <<','<<shapes<<','<<culled<<','<<(center<1e8f?center:-999.f)<<','<<(surface<1e8f?surface:-999.f)
   <<','<<traceCloneEpoch<<','<<TraceUnder(clone,actor->Get3D(false))<<','<<(clone&&clone->GetAppCulled())<<','<<parentHidden
   <<','<<cloneFrustum<<','<<(frustumSupported?shapeFrustum:-1)<<','<<(mount.bone!=nullptr)<<','<<IsVerifiedLeftMount(mount.bone)<<','<<gripSeen
-  <<','<<livearm::gripCalls.load()<<','<<livearm::gripFits.load()<<','<<crownDistance<<','<<Paused()<<','<<rightType<<','<<(actor->GetEquippedObject(true)!=nullptr)<<'\n';
+  <<','<<livearm::gripCalls.load()<<','<<livearm::gripFits.load()<<','<<crownDistance<<','<<Paused()<<','<<rightType<<','<<(actor->GetEquippedObject(true)!=nullptr)<<','<<static_cast<int>(rigidStatus.load())<<'\n';
  cameraTrace.flush();
 }
 void Tick(){
@@ -545,6 +548,7 @@ void Tick(){
   auto* ui=RE::UI::GetSingleton();
   if(!p||!p->Get3D(false)||p->IsDead()||!ui||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")){
    nativeLight.Clear();nativeLightActive=false;
+   rigidDisplay.Reset();rigidStatus=RigidHeldDisplay::Status::Off;
   }else if(menuOpen.load()&&SafeModelRefresh(p)){
    // Also retry if the engine was briefly blocked or the worn 3D is rebuilding.
    PreviewMount(p,now);
@@ -612,13 +616,16 @@ void Tick(){
  const bool wristOnly=IsHeldKind(kind)&&!animSafe&&WristOnlyWhileDrawn(p);
  RE::NiNode* heldShield=nullptr;
  RE::NiNode* heldGrip=nullptr;
+ RE::NiNode* heldSwing=nullptr;
+ RE::NiAVObject* heldClone=nullptr;
  std::optional<RE::NiPoint3> heldFlame;
- if(IsHeldKind(kind)&&(animSafe||wristOnly)){
-  auto* heldClone=FindHeldClone(p,Form<RE::TESObjectARMO>(PresentationArmor(kind)),
+ if(IsHeldKind(kind)){
+  heldClone=FindHeldClone(p,Form<RE::TESObjectARMO>(PresentationArmor(kind)),
     Form<RE::TESObjectARMA>(PresentationAddon(kind)));
   if(heldClone){
    const auto mount=FindFlameMount(heldClone,kind);
    if(IsVerifiedLeftMount(mount.bone)){
+    heldSwing=mount.bone;
     heldFlame=mount.bone->world*mount.center;
     auto* n=mount.bone;
     for(unsigned depth=0;n&&depth<24;++depth,n=n->parent){
@@ -637,6 +644,13 @@ void Tick(){
  bool visualLit;{std::scoped_lock g(lock);visualLit=worn&&state.lit;}
  UpdateEmbeddedFlame(p,kind,visualLit,now);
  SyncLight(p,kind);
+ bool rigidEnabled;{std::scoped_lock g(lock);rigidEnabled=state.config.rigidHeldBody;}
+ const auto* camera=RE::PlayerCamera::GetSingleton();
+ const auto* right=p->GetEquippedObject(false);
+ const auto* weapon=right?right->As<RE::TESObjectWEAP>():nullptr;
+ const bool bothHands=weapon&&(weapon->IsTwoHandedSword()||weapon->IsTwoHandedAxe()||weapon->IsBow()||weapon->IsCrossbow());
+ rigidStatus=rigidDisplay.Sync(p->Get3D(false),heldClone,heldSwing,HeldFamily(kind),
+  rigidEnabled&&IsHeldKind(kind)&&camera&&!camera->IsInFirstPerson()&&!bothHands&&!p->IsSwimming()&&!p->IsOnMount(),now);
  TraceCamera(p,kind,now);
  if(gearGesture){
   const auto cue=*gearGesture;
@@ -653,7 +667,7 @@ void Tick(){
 }
 VOID CALLBACK Timer(PVOID,BOOLEAN){
  if(!ready.load())return;
- if(!actionPending.load()&&!livearm::Active()&&!equipmentDirty.load()&&!gearPending.load()&&!nativeLightActive.load()&&timerPulse.fetch_add(1)%5!=0)return;
+ if(!actionPending.load()&&!livearm::Active()&&!equipmentDirty.load()&&!gearPending.load()&&!nativeLightActive.load()&&rigidStatus.load()!=RigidHeldDisplay::Status::Active&&timerPulse.fetch_add(1)%5!=0)return;
  if(queued.exchange(true))return;
  const auto token=generation.load();
  SKSE::GetTaskInterface()->AddTask([token]{
@@ -777,6 +791,9 @@ void __stdcall Render(){
  const bool textChanged=Checkbox("Show HUD text (title / ON / OFF)",&draft.hudLabel);
  const bool valueChanged=Checkbox("Show fuel percentage",&draft.hudPercent);
  if(sizeChanged||lengthChanged||heightChanged||textChanged||valueChanged)previewHud=true;
+ Checkbox("Independent 3P hand lantern body",&draft.rigidHeldBody);
+ const char* bodyStates[]={"Original equipment renderer","Waiting for verified held rig","Independent hand lantern renderer active","Original renderer fallback"};
+ TextUnformatted(bodyStates[static_cast<unsigned>(rigidStatus.load())]);
  if(Button("Record 12s camera trace")){cameraTraceRequested=true;Status("Close menu and zoom now. Trace: SKSE/DWL-camera.csv");}
  if(Button("Refill with one Lantern Oil")){refillRequested=true;Status("Close the menu to refill.");}
  if(Button("Restore defaults"))draft=Settings{};
@@ -915,7 +932,7 @@ void ResetTransient(){
  StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;lastFlameKind=-2;lastFlameLit=false;flameNextCheck={};flameStatus=FlameStatus::NoLantern;
  mountAttemptKind=mountAttemptPosition=-1;mountFeedback=MountFeedback::Unworn;
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
- nativeLight.Clear();nativeLightActive=false;
+ nativeLight.Clear();nativeLightActive=false;rigidDisplay.Reset();rigidStatus=RigidHeldDisplay::Status::Off;
  std::scoped_lock g(lock);
  capture.Cancel();restore.reset();equipped=false;hudPlayable=false;hudUntil={};hudOffUntil={};hudOffDurationMs=0;lastTick={};wasBurning=false;
 }

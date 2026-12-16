@@ -15,6 +15,7 @@ struct Settings {
  int hudScale=100;
  bool hudLabel=true,hudPercent=true;
  int hudLength=100,hudHeight=100;
+ bool rigidHeldBody=true;
  constexpr bool operator==(const Settings&) const = default;
 };
 constexpr Settings Normalize(Settings s) {
