@@ -65,15 +65,15 @@ inline NordicMeter BuildNordicMeter(const HudTheme& h,float fraction){
  if(f<=0.f)return out;
  if(f>=1.f){std::copy(out.interior.begin(),out.interior.end(),out.fuel.begin());out.count=6;return out;}
  auto a=out.interior.back();
- const auto near=[](MeterPoint p,MeterPoint q){return std::abs(p.x-q.x)<.00001f&&std::abs(p.y-q.y)<.00001f;};
- const auto add=[&](MeterPoint q){if(!out.count||!near(out.fuel[out.count-1],q))out.fuel[out.count++]=q;};
+ const auto sameMeterVertex=[](MeterPoint p,MeterPoint q){return std::abs(p.x-q.x)<.00001f&&std::abs(p.y-q.y)<.00001f;};
+ const auto add=[&](MeterPoint q){if(!out.count||!sameMeterVertex(out.fuel[out.count-1],q))out.fuel[out.count++]=q;};
  for(auto b:out.interior){
   const bool ia=a.x<=out.clipX,ib=b.x<=out.clipX;
   if(ia!=ib)add({out.clipX,a.y+(b.y-a.y)*(out.clipX-a.x)/(b.x-a.x)});
   if(ib)add(b);
   a=b;
  }
- if(out.count>1&&near(out.fuel.front(),out.fuel[out.count-1]))--out.count;
+ if(out.count>1&&sameMeterVertex(out.fuel.front(),out.fuel[out.count-1]))--out.count;
  return out;
 }
 template<class Rect>
