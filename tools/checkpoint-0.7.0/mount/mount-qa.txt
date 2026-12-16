@@ -1,0 +1,1 @@
+3360 mounted preview transitions in 7 families: path-independent slot heading, correct local yaw, bad pose rejection

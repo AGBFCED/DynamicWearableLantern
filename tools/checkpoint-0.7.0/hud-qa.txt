@@ -1,0 +1,1 @@
+Vanilla/Nordic live draw spans: fuel bounds and warning threshold pass; custom style unchanged; persistable mode accepted
