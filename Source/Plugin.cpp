@@ -5,12 +5,15 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <array>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <cstdint>
 #include <cstring>
 #include "State.h"
+#include "HudTheme.h"
 #include "LanternCue.h"
 #include "LiveArmOverlay.h"
 #include "MerchantStock.h"
@@ -33,6 +36,19 @@ enum class FlameStatus{NoLantern,Missing,OldMesh,Hidden,Shown,Blocked};
 std::atomic<FlameStatus> flameStatus{FlameStatus::NoLantern};
 Capture capture;
 std::wstring ini;
+std::filesystem::path hudIni;
+HudTheme hudTheme;
+bool loadedHudTheme=false;
+void ReloadHudTheme(){
+ std::array<char,16385> file{};
+ std::ifstream stream(hudIni,std::ios::binary);
+ const bool exists=static_cast<bool>(stream);
+ if(exists)stream.read(file.data(),static_cast<std::streamsize>(file.size()));
+ const auto count=stream.gcount();
+ const bool valid=exists&&!stream.bad()&&count>0&&count<static_cast<std::streamsize>(file.size());
+ auto theme=valid?ParseHudTheme(std::string_view(file.data(),static_cast<std::size_t>(count))):HudTheme{};
+ std::scoped_lock g(lock);hudTheme=std::move(theme);loadedHudTheme=valid;
+}
 std::atomic_bool ready{false}, menuOpen{false}, pending{false}, needsRefresh{false}, sinkReady{false};
 std::atomic_uint64_t generation{0};
 using Clock=std::chrono::steady_clock;
@@ -398,7 +414,11 @@ void Tick(){
   if(worn&&(!equipped||switched))RevealHud(now);
   if((switched||(!worn&&equipped))&&state.lit){state.lit=false;}
   equipped=worn;
-  if(canChange&&wasBurning)empty=state.Burn(static_cast<std::uint32_t>(dt));
+  if(canChange&&wasBurning){
+   const auto before=state.fuel;
+   empty=state.Burn(static_cast<std::uint32_t>(dt));
+   if(state.config.hudMode==EventOnly&&CrossedLowFuel(before,state.fuel,Capacity(state.config)))RevealHud(now);
+  }
   autoRefill=state.config.autoRefill;
   partial=state.fuel<Capacity(state.config);
  }
@@ -539,7 +559,7 @@ void __stdcall Render(){
  if(Button("HUD Always"))draft.hudMode=Always;
  SameLine();if(Button("HUD Events"))draft.hudMode=EventOnly;
  SameLine();if(Button("HUD Off"))draft.hudMode=Off;
- const char* modes[]={"HUD always visible while worn","HUD on equip, refill and ON / OFF","HUD hidden"};
+ const char* modes[]={"HUD always visible while worn","HUD on equip, refill, ON / OFF and below 30%","HUD hidden"};
  TextUnformatted(modes[Normalize(draft).hudMode]);
  SliderInt("Event HUD duration (seconds)",&draft.hudSeconds,1,30);
  const bool xChanged=SliderInt("HUD horizontal position",&draft.hudX,0,100,"%d%%");
@@ -547,6 +567,9 @@ void __stdcall Render(){
  bool preview=previewHud.load();
  if(Checkbox("Preview HUD position",&preview))previewHud=preview;
  if(xChanged||yChanged)previewHud=true;
+ if(Button("Reload HUD style")){ReloadHudTheme();previewHud=true;}
+ bool styleLoaded;{std::scoped_lock g(lock);styleLoaded=loadedHudTheme;}
+ TextUnformatted(styleLoaded?"HUD style: SKSE/Plugins/DWL_HUD.ini":"HUD style: defaults (DWL_HUD.ini missing, empty or too large)");
  if(Button("Refill with one Lantern Oil")){refillRequested=true;Status("Close the menu to refill.");}
  if(Button("Restore defaults"))draft=Settings{};
  if(draft!=active.config)ChangeConfig(draft);
@@ -571,11 +594,11 @@ void __stdcall Render(){
 }
 void __stdcall DrawHud(){
  using namespace ImGuiMCP;
- Session view;float opacity=1.0f;const bool preview=menuOpen.load()&&previewHud.load();
+ Session view;HudTheme theme;float opacity=1.0f;const bool preview=menuOpen.load()&&previewHud.load();
  {
   std::scoped_lock g(lock);
   if(!preview&&(menuOpen.load()||!ready.load()||!ShowHud(state.config,equipped,hudPlayable,Clock::now()<hudUntil)))return;
-  view=state;
+  view=state;theme=hudTheme;
   if(!preview&&view.config.hudMode==EventOnly)opacity=EventOpacity(
    std::chrono::duration_cast<std::chrono::milliseconds>(hudUntil-Clock::now()).count());
  }
@@ -584,20 +607,33 @@ void __stdcall DrawHud(){
  auto* io=GetIO();
  auto* draw=GetForegroundDrawList();
  if(!io||!draw||io->DisplaySize.x<240||io->DisplaySize.y<160)return;
- const float scale=std::clamp(io->DisplaySize.y/1080.0f,0.85f,1.65f);
- const auto anchor=HudAnchor(io->DisplaySize.x,io->DisplaySize.y,190.0f*scale,42.0f*scale,view.config);
- const auto xy=[=](float x,float offset){return ImVec2(anchor.x+(x-22.0f)*scale,anchor.y+offset*scale);};
- const float fraction=static_cast<float>(view.fuel)/Capacity(view.config);
- const auto color=[opacity](int r,int g,int b,int a){return IM_COL32(r,g,b,static_cast<unsigned>(a*opacity));};
- ImDrawListManager::AddRectFilled(draw,xy(22,0),xy(212,42),color(12,14,18,208),5.0f,0);
- ImDrawListManager::AddRectFilled(draw,xy(32,26),xy(202,32),color(70,72,76,255),2.0f,0);
- if(fraction>0.0f)
-  ImDrawListManager::AddRectFilled(draw,xy(32,26),xy(32+170*fraction,32),
-    fraction<0.2f?color(225,102,72,255):color(230,182,94,255),2.0f,0);
- char label[32];
- if(preview)std::snprintf(label,sizeof(label),"Lantern HUD preview");
- else std::snprintf(label,sizeof(label),"Lantern %s  %u%%",view.lit?"ON":"OFF",FuelPercent(view.fuel,view.config));
- ImDrawListManager::AddText(draw,xy(32,5),color(245,237,219,255),label);
+ const float scale=std::min({std::clamp(io->DisplaySize.y/1080.0f,0.85f,1.65f)*theme.scale*0.01f,
+  (io->DisplaySize.x-16.0f)/theme.width,(io->DisplaySize.y-16.0f)/theme.height});
+ const auto anchor=HudAnchor(io->DisplaySize.x,io->DisplaySize.y,theme.width*scale,theme.height*scale,view.config);
+ const auto xy=[=](float x,float y){return ImVec2(anchor.x+x*scale,anchor.y+y*scale);};
+ const float fraction=std::clamp(static_cast<float>(view.fuel)/Capacity(view.config),0.f,1.f);
+ const auto color=[opacity](HudColor c){return IM_COL32(c.r,c.g,c.b,static_cast<unsigned>(c.a*opacity));};
+ const auto rect=[&](float x1,float y1,float x2,float y2,HudColor c,float r){
+  ImDrawListManager::AddRectFilled(draw,xy(x1,y1),xy(x2,y2),color(c),r*scale,0);
+ };
+ const auto b=static_cast<float>(theme.border),w=static_cast<float>(theme.width),h=static_cast<float>(theme.height);
+ if(b>0)rect(0,0,w,h,theme.frame,static_cast<float>(theme.radius));
+ rect(b,b,w-b,h-b,theme.card,std::max(0.0f,theme.radius-b));
+ const auto inset=std::max(static_cast<float>(theme.padding),b+1.0f);
+ const auto top=static_cast<float>(theme.barY),bottom=top+theme.barHeight;
+ rect(inset,top,w-inset,bottom,theme.track,static_cast<float>(theme.barRadius));
+ if(fraction>0.0f)rect(inset,top,inset+(w-2.0f*inset)*fraction,bottom,
+  fraction<0.2f?theme.warning:theme.fill,static_cast<float>(theme.barRadius));
+ const auto y=static_cast<float>(theme.textY);
+ if(theme.icon){
+  rect(inset+3,y+1,inset+8,y+4,theme.frame,1);
+  rect(inset,y+4,inset+11,y+13,theme.frame,2);
+  rect(inset+2,y+6,inset+9,y+11,view.lit?theme.fill:theme.track,1);
+ }
+ if(theme.showText){
+  const auto label=theme.title+" "+(view.lit?theme.on:theme.off)+"  "+std::to_string(FuelPercent(view.fuel,view.config))+"%";
+  ImDrawListManager::AddText(draw,xy(inset+(theme.icon?16.0f:0.0f),y),color(theme.label),label.c_str());
+ }
 }
 void RegisterMenu(){
  if(!SKSEMenuFramework::IsInstalled()||!GetMenuFrameworkModule())return;
@@ -669,6 +705,8 @@ void Message(SKSE::MessagingInterface::Message* m){if(!m)return;switch(m->type){
 SKSEPluginLoad(const SKSE::LoadInterface* skse){
  if(skse->RuntimeVersion()!=REL::Version{1,5,97,0})return false;
  SKSE::Init(skse);ini=std::filesystem::absolute(L"Data/SKSE/Plugins/DWL.ini").wstring();
+ hudIni=std::filesystem::path(ini).parent_path()/L"DWL_HUD.ini";
+ ReloadHudTheme();
  {std::scoped_lock g(lock);state.Load(ReadSettings());}
  auto* m=SKSE::GetMessagingInterface();
  auto* serialization=SKSE::GetSerializationInterface();

@@ -1,4 +1,6 @@
 #pragma once
+#include "Flicker.h"
+#include <chrono>
 
 #include <RE/Skyrim.h>
 #include <REL/Relocation.h>
@@ -133,6 +135,12 @@ class NativeLanternLight {
  RE::ShadowSceneNode* scene{};
  int preset{-1},lanternKind{-1};
  RE::FormID cell{};
+ static float FlickeredBrightness(float base) noexcept {
+  using FlameClock=std::chrono::steady_clock;
+  static const auto epoch=FlameClock::now();
+  const double elapsed=std::chrono::duration<double>(FlameClock::now()-epoch).count();
+  return base*FlameFlickerFactor(elapsed);
+ }
 public:
  bool IsRegistered() const {return handle.get()!=nullptr;}
  void Clear(){
@@ -152,7 +160,8 @@ public:
    d.radius.x=tuning.radius;d.radius.y=tuning.radius;
    render::SetAttenuation(point.get(),tuning.radius);
   }
-  if(d.fade!=tuning.brightness)d.fade=tuning.brightness;
+  const float brightness=FlickeredBrightness(tuning.brightness);
+  if(d.fade!=brightness)d.fade=brightness;
  }
  bool Sync(RE::PlayerCharacter* actor,bool on,int pos,int kind=0,LightTuning tuning={}){
   if(!on||!actor||pos<0||pos>=3){Clear();return false;}
@@ -183,7 +192,7 @@ public:
   const auto tint=LanternTint(kind);
   data.diffuse=RE::NiColor{tint.r,tint.g,tint.b};
   data.radius=RE::NiPoint3{tuning.radius,tuning.radius,0.0f};
-  data.fade=tuning.brightness;
+  data.fade=FlickeredBrightness(tuning.brightness);
   render::SetAttenuation(next.get(),tuning.radius);
   next->local.translate=mount.center;
   socket->AttachChild(next.get(),true);
