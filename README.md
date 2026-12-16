@@ -1,12 +1,12 @@
 # DynamicWearableLantern
 
-**현재 테스트판: 0.7.7 / Skyrim SE 1.5.97**
+**현재 테스트판: 0.7.9 / Skyrim SE 1.5.97**
 
-- 소등 HUD 1.7초 페이드, 7종 손 랜턴 몸체 하향·허리 걸쇠 연장, 점등·소등 동작 완화.
-- 0.7.7 MO2 ZIP은 채팅과 라이브러리의 스카이림 랜턴 모드 폴더에서 제공한다. [설치·인게임 확인](docs/0.7.7/IN_GAME_TEST_KO.md) · [변경 기록](CHANGELOG.md) · [체크리스트](TODO.md)
-- [실제 DLL 소스](https://github.com/Hantoosa/DynamicWearableLantern/tree/d37a1be56207885962e900658648996da9f2f4ee/Source) · [Windows 빌드](https://github.com/Hantoosa/DynamicWearableLantern/actions/runs/49776463443) · [검증·패키징](tools/checkpoint-0.7.7)
-- SHA-256: `3fe8c0734ef7b73ff2b8fad07d8b834a7f69b146847fe483e5b3b4ab9f445812`
-- Windows와 56개 착용 메시 검증 완료. 발도 시 손 랜턴 가시성은 인게임 확인 전이다.
+- 0.7.8 허리 걸쇠 2배·손 랜턴 하향·HUD 소등 시간 설정을 통합했다. 손 랜턴 본체와 고리는 별도 3인칭 렌더링 경로를 사용하며 불꽃·광원·연료는 유지한다.
+- 0.7.9 MO2 ZIP은 채팅과 라이브러리의 스카이림 랜턴 모드 폴더에서 제공한다. [설치·인게임 확인](docs/0.7.9/IN_GAME_TEST_KO.md) · [변경 기록](CHANGELOG.md) · [체크리스트](TODO.md)
+- [실제 DLL 소스](https://github.com/Hantoosa/DynamicWearableLantern/tree/e4db0d90554086ea46701f10de0d7026acd90982/Source) · [Windows 빌드](https://github.com/Hantoosa/DynamicWearableLantern/actions/runs/49784968216) · [검증·패키징](tools/checkpoint-0.7.9)
+- SHA-256: `73cf63020bb0dbf8fe05293ae0d565f5ca6d250c899dac7c163672fb61241415`
+- Windows 빌드, 허리·손 위치 메시, 대체 모델 14개 및 장착 검증을 통과했다. 실제 발도·납도 가시성은 인게임 확인 전이다.
 
 <details>
 <summary>보존된 초기 DLL 시험판 안내 (0.3.0)</summary>
