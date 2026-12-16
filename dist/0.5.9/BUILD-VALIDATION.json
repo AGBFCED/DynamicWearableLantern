@@ -1,0 +1,76 @@
+{
+  "mesh_count": 13,
+  "texture_count": 8,
+  "lighting": "native",
+  "smp_assets": true,
+  "espfe": true,
+  "oil_base_value_gold": 10,
+  "oil_count_per_stock": 5,
+  "nordic_worn_meshes": 6,
+  "flame_meshes_reauthored": 6,
+  "light_anchor": "live flame skin, then named swing bone, then 0.4.9 equipped-position offset",
+  "flame_visibility": "supplied BSEffect candle material with skinned source-atlas cards and shader stepping; no copied spell particles or ENB light proxy",
+  "standalone_animated_flames": 0,
+  "light_code_unchanged_since": "0.5.2",
+  "commit": "b570c9e3a1ccf3e7e057e52d82365fdbb9b3acbf",
+  "ci_run": 49707661536,
+  "ci_artifact_sha256": "70c739b7dd861785486443f1201378bdfa30f9f53ac9607f4e2ee6f6142c63aa",
+  "dll_sha256": "8e12e9d2786c858e40c144e8919db3ea231dc105bdeec4164bb5ce84a7ce4249",
+  "tested_in_game": false,
+  "original_sound_cues": 2,
+  "one_arm_gestures": 12,
+  "animation_backend": "Native 1.5.97, only three joints of the selected arm, native locomotion untouched",
+  "cue_and_fade_tests": "passed",
+  "base_zip_sha256": "c8cd8b41e229eb6a72928f5101176fae72e43df266b3235fdb7e54141afacd74",
+  "dll_rebuilt": true,
+  "off_world_mesh_note": "Front-left and front-right fit matching ON/OFF; ground meshes unchanged",
+  "fit": {
+    "front_presets": [
+      "left",
+      "right"
+    ],
+    "inward_game_units": 4.0,
+    "mirrored_lean_degrees": 6
+  },
+  "nordic_ring": "dark iron diffuse / reduced specular",
+  "changed_nifs": [
+    "meshes/DWL/DWL_Lantern_BackRight_ON_MaterialTest.nif",
+    "meshes/DWL/DWL_Lantern_FrontLeft_OFF.nif",
+    "meshes/DWL/DWL_Lantern_FrontLeft_ON.nif",
+    "meshes/DWL/DWL_Lantern_FrontRight_OFF.nif",
+    "meshes/DWL/DWL_Lantern_FrontRight_ON.nif",
+    "meshes/DWL/Nordic/BackRight_ON.nif",
+    "meshes/DWL/Nordic/FrontLeft_OFF.nif",
+    "meshes/DWL/Nordic/FrontLeft_ON.nif",
+    "meshes/DWL/Nordic/FrontRight_OFF.nif",
+    "meshes/DWL/Nordic/FrontRight_ON.nif"
+  ],
+  "crash_analysis": "supplied 18:53 NPC disable crash does not list DWL; recent crash cause and in-game resolution not verified",
+  "flame_width_multiplier": 1.416,
+  "flame_height_multiplier": 1.3,
+  "flame_source_frames_per_second": 15,
+  "flame_loop_seconds": 0.5333333333333333,
+  "mount_menu_behavior": "Set future ARMA models and move validated worn anchor/swing nodes; verify actual worn transform after a brief game-thread settle, with bounded fallback and menu feedback. Genuine game pause defers.",
+  "vendor_lanterns_per_restock": {
+    "iron": 1,
+    "nordic": 1,
+    "oil": 5
+  },
+  "forge_recipes": {
+    "iron": {
+      "iron_ingot": 1,
+      "leather_strip": 1
+    },
+    "nordic": {
+      "iron_ingot": 2,
+      "leather_strip": 1
+    }
+  },
+  "localized_display_names": [
+    "철제 랜턴",
+    "노르딕 랜턴"
+  ],
+  "held_mode": "separate mesh prototype only, inactive",
+  "variant": "0.5.9",
+  "esp_sha256": "1346c03cd73acb147bd99587baed492ce7589e23db8250e04b182b7a6202e52f"
+}
