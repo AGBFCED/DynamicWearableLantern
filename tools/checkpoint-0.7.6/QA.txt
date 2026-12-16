@@ -1,0 +1,5 @@
+PASS 64 HUD condition cases: legacy modes and while-lit auto-save index
+PASS 108 HUD render layout cases, right edge above both bars, legacy settings migration, FSMP rename guards
+PASS profile settings survive old save, new game, and pending profile write; fuel/lit reset or restore separately
+PASS all 7 held armors / add-ons and 14 held meshes agree; matching slot and distinct third-person-only representation
+PASS exact Korean notification bytes and 3 guarded ignition failure paths
