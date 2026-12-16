@@ -1,0 +1,1 @@
+Reference-grey Nordic geometry/fill, independent readouts (4 combinations), runtime scale clamp, and Custom retention verified.
