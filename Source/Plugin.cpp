@@ -70,6 +70,7 @@ bool equipObserved=false;
 HANDLE tickTimer=nullptr;
 Clock::time_point settingsDue{};
 std::uint64_t configRevision=0;
+std::int64_t hudOffDurationMs=0; // snapshot at manual snuff; protected by lock
 bool settingsDirty=false,settingsWriteFailed=false;
 Clock::time_point lastTick{}, hudUntil{}, hudOffUntil{};  // lastTick is game-thread only; hudUntil protected by lock
 bool wasBurning=false, equipped=false, hudPlayable=false, lastFlameLit=false;
@@ -221,7 +222,7 @@ bool ConsumeOil(RE::PlayerCharacter* p){
  p->RemoveItem(oil,1,RE::ITEM_REMOVE_REASON::kRemove,nullptr,nullptr);
  return count()<before;
 }
-void RevealHud(Clock::time_point now){hudOffUntil={};hudUntil=now+std::chrono::seconds(state.config.hudSeconds);} // lock held
+void RevealHud(Clock::time_point now){hudOffUntil={};hudUntil=now+std::chrono::milliseconds(HudDisplayDurationMs(state.config));} // lock held
 std::int64_t Millis(Clock::time_point now){
  return std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
 }
@@ -342,7 +343,8 @@ bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
   state.lit=on;
   if(cue==ActionCue::Snuff&&(state.config.hudMode==WhileLit||state.config.hudMode==EventOnly)){
    hudUntil={};
-   hudOffUntil=now+std::chrono::milliseconds(kManualHudOffFadeMs);
+   hudOffDurationMs=HudDisplayDurationMs(state.config);
+   hudOffUntil=now+std::chrono::milliseconds(hudOffDurationMs);
   }else RevealHud(now);
  }
  lastTick=now;wasBurning=false;
@@ -757,7 +759,8 @@ void __stdcall Render(){
  SameLine();if(Button("HUD While Lit"))draft.hudMode=WhileLit;
  const char* modes[]={"HUD always visible while worn","HUD on equip, refill, ON / OFF and below 30%","HUD hidden","HUD while lit, with a slow fade after switching off"};
  TextUnformatted(modes[Normalize(draft).hudMode]);
- SliderInt("Event HUD duration (seconds)",&draft.hudSeconds,1,30);
+ SliderInt("HUD Event / OFF Fade Duration (seconds)",&draft.hudSeconds,1,30);
+ TextUnformatted("Events: total display time. Switching off: fade time in Events and While Lit.");
  const bool xChanged=SliderInt("HUD horizontal position",&draft.hudX,0,100,"%d%%");
  const bool yChanged=SliderInt("HUD vertical position",&draft.hudY,0,100,"%d%%");
  bool preview=previewHud.load();
@@ -808,7 +811,7 @@ void __stdcall DrawHud(){
    if(menuOpen.load()||!ready.load())return;
    const auto now=Clock::now();
    const auto left=[&](Clock::time_point end){return std::chrono::duration_cast<std::chrono::milliseconds>(end-now).count();};
-   opacity=FuelHudOpacity(state.config,equipped,hudPlayable,state.lit,left(hudUntil),left(hudOffUntil));
+   opacity=FuelHudOpacity(state.config,equipped,hudPlayable,state.lit,left(hudUntil),left(hudOffUntil),hudOffDurationMs);
   }
   view=state;theme=ResizeFuelGauge(HudThemeFor(view.config.hudStyle),view.config.hudLength,view.config.hudHeight);
  }
@@ -914,7 +917,7 @@ void ResetTransient(){
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
  nativeLight.Clear();nativeLightActive=false;
  std::scoped_lock g(lock);
- capture.Cancel();restore.reset();equipped=false;hudPlayable=false;hudUntil={};hudOffUntil={};lastTick={};wasBurning=false;
+ capture.Cancel();restore.reset();equipped=false;hudPlayable=false;hudUntil={};hudOffUntil={};hudOffDurationMs=0;lastTick={};wasBurning=false;
 }
 void BeginSession(){
  {
