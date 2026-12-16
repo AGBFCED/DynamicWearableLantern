@@ -38,19 +38,6 @@ enum class FlameStatus{NoLantern,Missing,OldMesh,Hidden,Shown,Blocked};
 std::atomic<FlameStatus> flameStatus{FlameStatus::NoLantern};
 Capture capture;
 std::wstring ini;
-std::filesystem::path hudIni;
-HudTheme hudTheme;
-bool loadedHudTheme=false;
-void ReloadHudTheme(){
- std::array<char,16385> file{};
- std::ifstream stream(hudIni,std::ios::binary);
- const bool exists=static_cast<bool>(stream);
- if(exists)stream.read(file.data(),static_cast<std::streamsize>(file.size()));
- const auto count=stream.gcount();
- const bool valid=exists&&!stream.bad()&&count>0&&count<static_cast<std::streamsize>(file.size());
- auto theme=valid?ParseHudTheme(std::string_view(file.data(),static_cast<std::size_t>(count))):HudTheme{};
- std::scoped_lock g(lock);hudTheme=std::move(theme);loadedHudTheme=valid;
-}
 std::atomic_bool ready{false}, menuOpen{false}, pending{false}, needsRefresh{false}, sinkReady{false};
 std::atomic_uint64_t generation{0};
 using Clock=std::chrono::steady_clock;
@@ -149,8 +136,9 @@ int WornLantern(RE::PlayerCharacter* player){
  if(!player)return -1;
  for(int kind=kLanternKinds;kind<2*kLanternKinds;++kind){
   if(auto* armor=Form<RE::TESObjectARMO>(PresentationArmor(kind));armor&&player->GetWornArmor(armor->GetFormID())==armor){
-   auto* clone=FindHeldClone(player,armor,Form<RE::TESObjectARMA>(PresentationAddon(kind)));
-   if(clone&&IsVerifiedLeftMount(FindFlameMount(clone,kind).bone))return kind;
+   // Equipment identity must not depend on a render clone being visible or rebuilt.
+   // Flame/light and pose have their own third-person exact-rig checks.
+   return kind;
   }
  }
  for(int kind=0;kind<kLanternKinds;++kind){
@@ -374,9 +362,13 @@ void UpdateEmbeddedFlame(RE::PlayerCharacter* actor,int kind,bool lit,Clock::tim
     SyncEmbeddedFlame(actor,h,false,a,Form<RE::TESObjectARMA>(PresentationAddon(h)));
   }
  }
- const auto result=SyncEmbeddedFlame(actor,kind,lit,
-  ValidPresentation(kind)?Form<RE::TESObjectARMO>(PresentationArmor(kind)):nullptr,
-  ValidPresentation(kind)?Form<RE::TESObjectARMA>(PresentationAddon(kind)):nullptr);
+ auto* armor=ValidPresentation(kind)?Form<RE::TESObjectARMO>(PresentationArmor(kind)):nullptr;
+ auto* addon=ValidPresentation(kind)?Form<RE::TESObjectARMA>(PresentationAddon(kind)):nullptr;
+ if(IsHeldKind(kind)){
+  auto* clone=FindHeldClone(actor,armor,addon);
+  lit=lit&&IsVerifiedLeftMount(FindFlameMount(clone,kind).bone);
+ }
+ const auto result=SyncEmbeddedFlame(actor,kind,lit,armor,addon);
  flameStatus=kind<0?FlameStatus::NoLantern:
   !result.selected?(result.oldMeshes?FlameStatus::OldMesh:FlameStatus::Missing):
   !lit?FlameStatus::Hidden:result.revealed?FlameStatus::Shown:FlameStatus::Blocked;
@@ -406,21 +398,40 @@ void PreviewMount(RE::PlayerCharacter* p,Clock::time_point now){
 std::atomic_bool cameraTraceRequested{false};
 std::ofstream cameraTrace;
 Clock::time_point cameraTraceStart{},cameraTraceNext{};
+RE::NiAVObject* priorTracedClone{}; // compare identity only; never dereference a previous object
+unsigned traceCloneEpoch{};
+template<class Main>
+RE::NiCamera* TraceWorldCamera(){
+ if constexpr(requires{ Main::WorldRootCamera(); })return Main::WorldRootCamera();
+ return nullptr;
+}
+template<class Camera>
+int TraceFrustum(Camera* c,RE::NiAVObject* obj){
+ if(!c||!obj)return -1;
+ if constexpr(requires{ c->NodeInFrustum(obj); })return c->NodeInFrustum(obj)?1:0;
+ return -1;
+}
+bool TraceUnder(const RE::NiAVObject* node,const RE::NiAVObject* root){
+ if(!root)return false;
+ for(unsigned i=0;node&&i<48;++i,node=node->parent)if(node==root)return true;
+ return false;
+}
 void TraceCamera(RE::PlayerCharacter* actor,int kind,Clock::time_point now){
  if(cameraTraceRequested.exchange(false)){
   cameraTrace.close();cameraTrace.clear();
   if(auto folder=SKSE::log::log_directory()){
    cameraTrace.open(*folder/"DWL-camera.csv",std::ios::out|std::ios::trunc);
    if(cameraTrace){
-    cameraTrace<<"ms,view,weapon_drawn,kind,held_equipped,held_clone,trace_kind,matched_clone,nonflame_shapes,culled_shapes,nearest_bound_center,nearest_bound_surface\n";
-    cameraTraceStart=now;cameraTraceNext={};
+    cameraTrace<<"ms,view,weapon_drawn,kind,held_equipped,held_clone,trace_kind,matched_clone,nonflame_shapes,culled_shapes,nearest_bound_center,nearest_bound_surface,clone_epoch,on_player_tree,clone_app_culled,ancestor_app_culled,clone_in_frustum,shapes_in_frustum,flame_skin,verified_left,grip_matches,grip_calls,grip_fits,crown_to_hand,paused\n";
+    cameraTraceStart=now;cameraTraceNext={};priorTracedClone=nullptr;traceCloneEpoch=0;
+    livearm::gripCalls=0;livearm::gripFits=0;livearm::traceGrip=true;
    }
   }
   if(!cameraTrace)Status("Camera trace could not be opened.");
  }
  if(!cameraTrace.is_open()||now<cameraTraceNext)return;
  if(now-cameraTraceStart>=std::chrono::seconds(12)){
-  cameraTrace.close();Status("Camera trace saved: SKSE/DWL-camera.csv");return;
+  cameraTrace.close();livearm::traceGrip=false;priorTracedClone=nullptr;Status("Camera trace saved: SKSE/DWL-camera.csv");return;
  }
  cameraTraceNext=now+std::chrono::milliseconds(120);
  auto* camera=RE::PlayerCamera::GetSingleton();
@@ -440,6 +451,11 @@ void TraceCamera(RE::PlayerCharacter* actor,int kind,Clock::time_point now){
  const int traceKind=held>=0?held:kind;
  auto* clone=held>=0?heldClone:(ValidPresentation(kind)?FindHeldClone(actor,Form<RE::TESObjectARMO>(PresentationArmor(kind)),
   Form<RE::TESObjectARMA>(PresentationAddon(kind))):nullptr);
+ if(clone!=priorTracedClone){++traceCloneEpoch;priorTracedClone=clone;}
+ auto* worldCam=TraceWorldCamera<RE::Main>();
+ const int cloneFrustum=TraceFrustum(worldCam,clone);
+ int shapeFrustum=worldCam?0:-1;
+ bool frustumSupported=false;
  const auto eye=root->world.translate;
  float center=1e9f,surface=1e9f;
  int shapes=0,culled=0;
@@ -453,6 +469,8 @@ void TraceCamera(RE::PlayerCharacter* actor,int kind,Clock::time_point now){
   const char* name=obj->name.c_str();
   if(!obj->AsGeometry()||!name||EmbeddedFlameKind(name)>=0)return;
   ++shapes;if(hidden)++culled;
+  const int in=TraceFrustum(worldCam,obj);
+  if(in>=0){frustumSupported=true;shapeFrustum+=in;}
   const auto b=obj->worldBound;
   const auto diff=b.center-eye;
   const float dist=std::sqrt(diff.x*diff.x+diff.y*diff.y+diff.z*diff.z);
@@ -460,15 +478,35 @@ void TraceCamera(RE::PlayerCharacter* actor,int kind,Clock::time_point now){
    center=std::min(center,dist);surface=std::min(surface,dist-b.radius);
   }
  };
+ bool parentHidden=false;
  if(clone){
-  bool parentHidden=false;auto* par=clone->parent;
+  auto* par=clone->parent;
   for(unsigned i=0;par&&i<36;++i,par=par->parent)parentHidden|=par->GetAppCulled();
   seek(seek,clone,parentHidden,0);
+ }
+ const auto mount=FindFlameMount(heldClone,traceKind);
+ float crownDistance=-1.f;
+ bool gripSeen=false;
+ auto* node=mount.bone;
+ for(unsigned depth=0;depth<24&&node&&node->parent&&heldClone;++depth,node=node->parent){
+  const char* label=node->name.c_str(),*p=node->parent->name.c_str();
+  if(p&&std::string_view(p)=="SHIELD"&&label&&IsHeldGripName(label)){
+   gripSeen=true;
+   if(auto* actorRoot=actor->Get3D(false))if(auto* hand=actorRoot->GetObjectByName(RE::BSFixedString("NPC L Hand [LHnd]"))){
+    const auto d=livearm::HeldVector(node->world*RE::NiPoint3{4,3.40f,2}-hand->world.translate);
+    const float length=heldpose::Len(d);
+    if(std::isfinite(length))crownDistance=length;
+   }
+   break;
+  }
  }
  const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-cameraTraceStart).count();
  cameraTrace<<ms<<','<<(camera->IsInFirstPerson()?"first":"third_or_other")<<','<<(actor->IsWeaponDrawn()?1:0)
   <<','<<kind<<','<<(held>=0?1:0)<<','<<(heldClone?1:0)<<','<<traceKind<<','<<(clone?1:0)
-  <<','<<shapes<<','<<culled<<','<<(center<1e8f?center:-999.f)<<','<<(surface<1e8f?surface:-999.f)<<'\n';
+  <<','<<shapes<<','<<culled<<','<<(center<1e8f?center:-999.f)<<','<<(surface<1e8f?surface:-999.f)
+  <<','<<traceCloneEpoch<<','<<TraceUnder(clone,actor->Get3D(false))<<','<<(clone&&clone->GetAppCulled())<<','<<parentHidden
+  <<','<<cloneFrustum<<','<<(frustumSupported?shapeFrustum:-1)<<','<<(mount.bone!=nullptr)<<','<<IsVerifiedLeftMount(mount.bone)<<','<<gripSeen
+  <<','<<livearm::gripCalls.load()<<','<<livearm::gripFits.load()<<','<<crownDistance<<','<<Paused()<<'\n';
  cameraTrace.flush();
 }
 void Tick(){
@@ -479,6 +517,7 @@ void Tick(){
  const int kind=playable?WornLantern(p):-1;
  const bool worn=kind>=0;
  if(!playable){
+  if(cameraTrace.is_open())TraceCamera(p,kind,now);
   if(action.active())StopAction(true);
   livearm::Cancel();livearm::SetHold(nullptr,false);deferredToggle=false;
   auto* ui=RE::UI::GetSingleton();
@@ -561,7 +600,7 @@ void Tick(){
     auto* n=mount.bone;
     for(unsigned depth=0;n&&depth<24;++depth,n=n->parent){
      const char* name=n->name.c_str();
-     if(name&&std::string_view(name)=="DWL_Held_Grip")heldGrip=n;
+     if(name&&IsHeldGripName(name))heldGrip=n;
      if(name&&std::string_view(name)=="SHIELD"){heldShield=n;break;}
     }
    }
@@ -704,8 +743,7 @@ void __stdcall Render(){
  if(xChanged||yChanged)previewHud=true;
  if(Button("HUD style: Vanilla")){draft.hudStyle=VanillaHud;previewHud=true;}
  SameLine();if(Button("Nordic##hudstyle")){draft.hudStyle=NordicHud;previewHud=true;}
- SameLine();if(Button("Custom##hudstyle")){draft.hudStyle=CustomHud;previewHud=true;}
- const char* skins[]={"Now using: Vanilla","Now using: Nordic","Now using: Custom"};
+ const char* skins[]={"Now using: Vanilla","Now using: Nordic"};
  TextUnformatted(skins[Normalize(draft).hudStyle]);
  const bool sizeChanged=SliderInt("HUD size",&draft.hudScale,25,200,"%d%%");
  const bool lengthChanged=SliderInt("HUD gauge length",&draft.hudLength,30,250,"%d%%");
@@ -714,9 +752,6 @@ void __stdcall Render(){
  const bool textChanged=Checkbox("Show HUD text (title / ON / OFF)",&draft.hudLabel);
  const bool valueChanged=Checkbox("Show fuel percentage",&draft.hudPercent);
  if(sizeChanged||lengthChanged||heightChanged||textChanged||valueChanged)previewHud=true;
- if(Button("Reload HUD style")){ReloadHudTheme();previewHud=true;}
- bool styleLoaded;{std::scoped_lock g(lock);styleLoaded=loadedHudTheme;}
- if(draft.hudStyle==CustomHud)TextUnformatted(styleLoaded?"Custom theme: SKSE/Plugins/DWL_HUD.ini":"Custom theme: defaults (DWL_HUD.ini missing, empty or too large)");
  if(Button("Record 12s camera trace")){cameraTraceRequested=true;Status("Close menu and zoom now. Trace: SKSE/DWL-camera.csv");}
  if(Button("Refill with one Lantern Oil")){refillRequested=true;Status("Close the menu to refill.");}
  if(Button("Restore defaults"))draft=Settings{};
@@ -748,8 +783,7 @@ void __stdcall DrawHud(){
  {
   std::scoped_lock g(lock);
   if(!preview&&(menuOpen.load()||!ready.load()||!ShowHud(state.config,equipped,hudPlayable,Clock::now()<hudUntil)))return;
-  view=state;theme=ResizeFuelGauge(HudThemeFor(view.config.hudStyle,hudTheme),view.config.hudLength,view.config.hudHeight);
-  if(view.config.hudStyle==CustomHud)theme=ReserveCustomHudHeader(theme);
+  view=state;theme=ResizeFuelGauge(HudThemeFor(view.config.hudStyle),view.config.hudLength,view.config.hudHeight);
   if(!preview&&view.config.hudMode==EventOnly)opacity=EventOpacity(
    std::chrono::duration_cast<std::chrono::milliseconds>(hudUntil-Clock::now()).count());
  }
@@ -758,10 +792,10 @@ void __stdcall DrawHud(){
  auto* io=GetIO();
  auto* draw=GetForegroundDrawList();
  if(!io||!draw||io->DisplaySize.x<240||io->DisplaySize.y<160)return;
- const auto number=FuelNumberSlot(view.config.hudStyle,theme,view.config.hudPercent);
+ const auto number=FuelNumberSlot(view.config.hudStyle,theme);
  const float scale=std::min({std::clamp(io->DisplaySize.y/1080.0f,0.85f,1.65f)*HudScaleFactor(view.config.hudScale,theme.scale),
-  (io->DisplaySize.x-16.0f)/number.layoutWidth,(io->DisplaySize.y-16.0f)/theme.height});
- const auto anchor=HudAnchor(io->DisplaySize.x,io->DisplaySize.y,number.layoutWidth*scale,theme.height*scale,view.config);
+  (io->DisplaySize.x-16.0f)/theme.width,(io->DisplaySize.y-16.0f)/theme.height});
+ const auto anchor=HudAnchor(io->DisplaySize.x,io->DisplaySize.y,theme.width*scale,theme.height*scale,view.config);
  const auto xy=[=](float x,float y){return ImVec2(anchor.x+x*scale,anchor.y+y*scale);};
  const float fraction=std::clamp(static_cast<float>(view.fuel)/Capacity(view.config),0.f,1.f);
  const auto color=[opacity](HudColor c){return IM_COL32(c.r,c.g,c.b,static_cast<unsigned>(c.a*opacity));};
@@ -774,13 +808,11 @@ void __stdcall DrawHud(){
    ImDrawListManager::AddRectFilledMultiColor(draw,xy(x1,y1),xy(x2,y2),color(u),color(u),color(d),color(d));
   else rect(x1,y1,x2,y2,u,0);
  };
- const bool custom=view.config.hudStyle==CustomHud,nordic=view.config.hudStyle==NordicHud;
+ const bool nordic=view.config.hudStyle==NordicHud;
  const bool clip=GetMenuFrameworkFunction<FARPROC>("ImDrawList_PushClipRect")&&GetMenuFrameworkFunction<FARPROC>("ImDrawList_PopClipRect");
- const float w=static_cast<float>(theme.width),top=static_cast<float>(theme.barY),bottom=top+theme.barHeight;
- const float headerBottom=top-(nordic?3.f:2.f);
- const float inset=std::max(static_cast<float>(theme.padding),theme.border+1.f);
- if(nordic){
-  const auto cap=[&](MeterPoint tip,MeterPoint upper,MeterPoint lower,HudColor ink){
+ const float w=static_cast<float>(theme.width);
+ const float headerBottom=theme.barY-3.f;
+ const auto cap=[&](MeterPoint tip,MeterPoint upper,MeterPoint lower,HudColor ink){
    if(GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddTriangleFilled")){
     if(tip.x>upper.x)std::swap(upper,lower);
     ImDrawListManager::AddTriangleFilled(draw,xy(tip.x,tip.y),xy(upper.x,upper.y),xy(lower.x,lower.y),color(ink));return;
@@ -792,28 +824,13 @@ void __stdcall DrawHud(){
     rect(std::min(x,upper.x),y,std::max(x,upper.x),z,ink,0);
    }
   };
-  PaintNordicFuel(theme,BuildNordicMeter(theme,fraction),rect,cap,gradient);
- }else if(!custom)PaintVanillaFuel(theme,fraction,rect,gradient);
- else{
-  const float b=theme.border,titleBottom=std::max(0.f,top-1.f);
-  if(b>0&&titleBottom>b)rect(0,0,w,titleBottom,theme.frame,static_cast<float>(theme.radius));
-  if(titleBottom>b*2.f)rect(b,b,w-b,titleBottom-b,theme.card,std::max(0.0f,theme.radius-b));
-  const float right=inset+(w-2.0f*inset)*fraction;
-  const auto c=fraction<.2f?theme.warning:theme.fill;
-  if(fraction>0.f&&w>2.f*inset){
-   if(clip){
-    ImDrawListManager::PushClipRect(draw,xy(inset,top),xy(right,bottom),true);
-    rect(inset,top,w-inset,bottom,c,static_cast<float>(theme.barRadius));
-    ImDrawListManager::PopClipRect(draw);
-   }else rect(inset,top,right,bottom,c,0);
-  }
- }
- const bool icon=!custom||theme.icon;
- const float x=custom?std::min(inset,std::max(2.f,(w-58.f)*.5f)):(nordic?7.f:10.f);
- const float y=custom?std::clamp(static_cast<float>(theme.textY),1.f,headerBottom-14.f):2.f;
- if(icon)PaintHudFlask(theme,x,y,view.lit,nordic,rect);
- const auto textIn=[&](ImVec2 lo,ImVec2 hi,const std::string& label){
+ if(nordic)PaintNordicFuel(theme,BuildNordicMeter(theme,fraction),rect,cap,gradient);
+ else PaintVanillaFuel(theme,fraction,rect,cap,gradient);
+ const float x=nordic?7.f:10.f,y=2.f;
+ PaintHudFlask(theme,x,y,view.lit,nordic,rect);
+ const auto textIn=[&](ImVec2 lo,ImVec2 hi,const std::string& label,bool alignRight){
   if(label.empty()||hi.x<=lo.x||hi.y<=lo.y)return;
+  ImVec2 at=lo;
   if(clip)ImDrawListManager::PushClipRect(draw,lo,hi,true);
   if(GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddText_FontPtr")){
    float font=std::min(13.f*scale,hi.y-lo.y);
@@ -821,20 +838,30 @@ void __stdcall DrawHud(){
     ImVec2 extent{};
     if(auto* face=GetFont()){
      GetMenuFrameworkFunction<void (*)(ImVec2*,ImFont*,float,float,float,const char*,const char*,const char**)>("ImFont_CalcTextSizeA")(&extent,face,font,100000.f,0.f,label.c_str(),nullptr,nullptr);
-     if(extent.x>0.f)font*=std::min(1.f,(hi.x-lo.x-.2f)/extent.x);
+     if(extent.x>0.f){
+      const float ratio=std::clamp((hi.x-lo.x-.2f)/extent.x,0.f,1.f);
+      font*=ratio;
+      if(alignRight)at.x=std::max(lo.x,hi.x-extent.x*ratio);
+     }
     }
    }
    const ImVec4 fine(lo.x,lo.y,hi.x,hi.y);
-   if(font>=1.f)ImDrawListManager::AddText(draw,nullptr,font,lo,color(theme.label),label.c_str(),nullptr,0.f,&fine);
-  }else if(clip&&scale>=.85f)ImDrawListManager::AddText(draw,lo,color(theme.label),label.c_str());
+   if(font>=1.f)ImDrawListManager::AddText(draw,nullptr,font,at,color(theme.label),label.c_str(),nullptr,0.f,&fine);
+  }else if(clip&&scale>=.85f){
+   if(alignRight)if(auto measure=GetMenuFrameworkFunction<void(*)(ImVec2*,const char*,const char*,bool,float)>("igCalcTextSize")){
+    ImVec2 extent{};measure(&extent,label.c_str(),nullptr,false,0.f);
+    at.x=std::max(lo.x,hi.x-extent.x);
+   }
+   ImDrawListManager::AddText(draw,at,color(theme.label),label.c_str());
+  }
   if(clip)ImDrawListManager::PopClipRect(draw);
  };
- const auto title=HudReadout((!custom||theme.showText)&&view.config.hudLabel,false,theme,view.lit,0);
- const float titleRight=view.config.hudPercent&&number.y<headerBottom?std::min(w-3.f,number.x-3.f):w-3.f;
- textIn(xy(x+(icon?(nordic?20.f:13.f):0.f),y),xy(titleRight,headerBottom),title);
+ const auto title=HudReadout(view.config.hudLabel,false,theme,view.lit,0);
+ const float titleRight=view.config.hudPercent?std::min(w-3.f,number.x-3.f):w-3.f;
+ textIn(xy(x+(nordic?20.f:13.f),y),xy(titleRight,headerBottom),title,false);
  if(view.config.hudPercent){
   const auto fuel=HudReadout(false,true,theme,view.lit,FuelPercent(view.fuel,view.config));
-  textIn(xy(number.x,number.y),xy(number.right,number.bottom),fuel);
+  textIn(xy(number.x,number.y),xy(number.right,number.bottom),fuel,true);
  }
 }
 
@@ -855,7 +882,7 @@ void RegisterMenu(){
  SKSEMenuFramework::SetSection("Dynamic Wearable Lantern");SKSEMenuFramework::AddSectionItem("Lantern settings",Render);
 }
 void ResetTransient(){
- cameraTrace.close();cameraTraceRequested=false;
+ cameraTrace.close();cameraTraceRequested=false;livearm::traceGrip=false;priorTracedClone=nullptr;
  FlushSettings(true);previewHud=false;livearm::SetHold(nullptr,false);
  StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;lastFlameKind=-2;lastFlameLit=false;flameNextCheck={};flameStatus=FlameStatus::NoLantern;
  mountAttemptKind=mountAttemptPosition=-1;mountFeedback=MountFeedback::Unworn;
@@ -867,7 +894,9 @@ void ResetTransient(){
 void BeginSession(){
  {
   std::scoped_lock g(lock);
-  state.Load(ReadSettings());capture.Cancel();
+  // Profile settings were loaded at plugin startup. A new or older save
+  // must not replace them (especially while an INI write is retrying).
+  state.ResetGameplay();capture.Cancel();
   if(restore){state.Restore(restore->fuel,restore->lit==1);restore.reset();}
  }
  if(auto* old=Form<RE::TESGlobal>(0x811))old->value=0.0f; // retire old OAR selector
@@ -875,6 +904,7 @@ void BeginSession(){
 }
 void Save(SKSE::SerializationInterface* io){
  if(!ready.load())return;
+ FlushSettings(true);
  std::scoped_lock g(lock);
  io->WriteRecord(kFuelRecord,1,SaveData{state.fuel,state.lit?1u:0u});
 }
@@ -899,7 +929,7 @@ void Message(SKSE::MessagingInterface::Message* m){if(!m)return;switch(m->type){
    auto* vanilla=RE::TESForm::LookupByID<RE::IngredientItem>(0x000F11C0);
    if(oil&&vanilla){if(const auto* path=vanilla->GetModel();path&&*path)oil->SetModel(path);}
   }
-  {int position;{std::scoped_lock g(lock);state.Load(ReadSettings());position=state.config.position;}PrimeModels(position);}break;
+  {int position;{std::scoped_lock g(lock);position=state.config.position;}PrimeModels(position);}break;
  case SKSE::MessagingInterface::kPreLoadGame:ResetTransient();break;
  case SKSE::MessagingInterface::kPostLoadGame:if(m->data)BeginSession();break;
  case SKSE::MessagingInterface::kNewGame:ResetTransient();BeginSession();break;
@@ -909,8 +939,6 @@ void Message(SKSE::MessagingInterface::Message* m){if(!m)return;switch(m->type){
 SKSEPluginLoad(const SKSE::LoadInterface* skse){
  if(skse->RuntimeVersion()!=REL::Version{1,5,97,0})return false;
  SKSE::Init(skse);ini=std::filesystem::absolute(L"Data/SKSE/Plugins/DWL.ini").wstring();
- hudIni=std::filesystem::path(ini).parent_path()/L"DWL_HUD.ini";
- ReloadHudTheme();
  {std::scoped_lock g(lock);state.Load(ReadSettings());}
  auto* m=SKSE::GetMessagingInterface();
  auto* serialization=SKSE::GetSerializationInterface();

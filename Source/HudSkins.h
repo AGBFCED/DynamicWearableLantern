@@ -4,18 +4,16 @@
 #include "HudTheme.h"
 #include "State.h"
 namespace dwl {
-inline HudTheme HudThemeFor(int style,const HudTheme& custom){
- if(style==CustomHud)return custom;
+inline HudTheme HudThemeFor(int style){
  HudTheme h;h.width=210;h.height=34;h.padding=20;h.barY=21;
- h.scale=custom.scale;h.title=custom.title;h.on=custom.on;h.off=custom.off;
  if(style==NordicHud){
   // Fixed hexagonal bezel with gold contents and transparent empty area.
   h.width=224;h.height=37;h.barY=22;h.barHeight=8;h.padding=24;
   h.card={10,10,10,255};h.frame={49,49,49,255};
   h.track={38,38,38,0};h.fill={205,169,75,255};h.warning=h.fill;h.label={222,222,222,255};
  }else{
-  h.barHeight=8;h.card={3,4,5,194};h.frame={164,158,143,228};
-  h.track={38,32,23,220};h.fill={205,140,60,255};h.warning={212,79,47,255};h.label={238,229,207,255};
+  h.barHeight=8;h.card={7,8,9,220};h.frame={151,151,145,237};
+  h.track={19,19,20,171};h.fill={179,130,55,249};h.warning={165,86,46,247};h.label={225,224,216,255};
  }
  return h;
 }
@@ -85,33 +83,28 @@ void PaintHudFlask(const HudTheme& h,float x,float y,bool lit,bool diamond,Rect 
   rect(x+13.f-half,y+5+i,x+13.f+half,y+6+i,h.frame,0);
  }
 }
-template<class Rect,class Gradient>
-void PaintVanillaFuel(const HudTheme& h,float fraction,Rect rect,Gradient gradient){
- const float a=h.padding,b=h.width-a,y=h.barY,bot=y+h.barHeight;
- for(int i=0;i<h.barHeight;i++){
-  const float tip=5.5f-std::abs((i+.5f)*8.f/h.barHeight-4.f);
-  const auto c=Shade(h.frame,(i*2<h.barHeight?1.f:.72f));
-  rect(a-5-tip,y+i,a-3,y+i+1,c,0);rect(b+3,y+i,b+5+tip,y+i+1,c,0);
+template<class Rect,class Cap,class Gradient>
+void PaintVanillaFuel(const HudTheme& h,float fraction,Rect rect,Cap cap,Gradient gradient){
+ const float a=h.padding,b=h.width-a,y=h.barY,bot=y+h.barHeight,mid=(y+bot)*.5f;
+ // Narrow dark well and pale bevel; no game HUD files are overridden.
+ rect(a-3.f,y-2.f,b+3.f,bot+2.f,h.card,0);
+ cap({a-9.f,mid},{a-3.f,y-2.f},{a-3.f,bot+2.f},h.card);
+ cap({b+9.f,mid},{b+3.f,y-2.f},{b+3.f,bot+2.f},h.card);
+ cap({a-7.5f,mid},{a-3.f,y-.8f},{a-3.f,bot+.8f},Shade(h.frame,.56f));
+ cap({b+7.5f,mid},{b+3.f,y-.8f},{b+3.f,bot+.8f},Shade(h.frame,.56f));
+ gradient(a-3.f,y-1.8f,b+3.f,y-.65f,Shade(h.frame,1.13f),Shade(h.frame,.62f));
+ gradient(a-3.f,bot+.65f,b+3.f,bot+1.8f,Shade(h.frame,.55f),Shade(h.frame,.89f));
+ rect(a,y,b,bot,h.track,0);
+ const float f=std::isfinite(fraction)?std::clamp(fraction,0.f,1.f):0.f;
+ if(f>0.f){const auto oil=f<.30f?h.warning:h.fill;const float end=a+(b-a)*f;
+  gradient(a,y,end,y+h.barHeight*.48f,Shade(oil,1.30f),Shade(oil,.99f));
+  gradient(a,y+h.barHeight*.48f,end,bot,Shade(oil,.88f),Shade(oil,.47f));
  }
- rect(a-1,y-1.5f,b+1,y,h.frame,0);
- rect(a-1,bot,b+1,bot+1.5f,Shade(h.frame,.57f),0);
- rect(a-1,y,a,bot,Shade(h.frame,.72f),0);rect(b,y,b+1,bot,Shade(h.frame,.72f),0);
- const auto c=fraction<.30f?h.warning:h.fill;
- if(fraction>0.f)gradient(a,y,a+(b-a)*std::clamp(fraction,0.f,1.f),bot,Shade(c,1.17f),Shade(c,.86f));
 }
-struct HudPercentSlot{float x,y,right,bottom,layoutWidth;};
-inline HudPercentSlot FuelNumberSlot(int style,const HudTheme& h,bool enabled){
- const float w=static_cast<float>(h.width);
- float edge=w-4.f;
- if(style==VanillaHud)edge=w-h.padding+10.5f;
- if(style==CustomHud)edge=w-std::max(h.padding,h.border+1);
- const float x=edge+6.f;
- const float y=h.barY+(h.barHeight-14.f)*.5f;
- const float end=x+42.f;
- return {x,y,end,y+14.f,enabled?std::max(w,end+2.f):w};
-}
-inline HudTheme ReserveCustomHudHeader(HudTheme h){
- const int extra=std::max(0,21-h.barY);h.barY+=extra;h.height+=extra;
- return h;
+struct HudPercentSlot{float x,y,right,bottom;};
+inline HudPercentSlot FuelNumberSlot(int style,const HudTheme& h){
+ const float right=style==NordicHud?h.width-4.f:h.width-h.padding+9.f;
+ const float bottom=h.barY-4.f;
+ return {std::max(0.f,right-44.f),std::max(0.f,bottom-14.f),right,bottom};
 }
 }

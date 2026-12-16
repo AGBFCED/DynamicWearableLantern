@@ -26,7 +26,8 @@ inline std::atomic<std::shared_ptr<const Gesture>> current;
 inline std::atomic_bool live{false},holdLive{false};
 inline std::atomic<std::shared_ptr<const Gesture>> holdPose;
 inline std::uintptr_t expectedNodeVTable{};
-inline std::atomic_bool installed{false};
+inline std::atomic_bool installed{false},traceGrip{false};
+inline std::atomic_uint gripCalls{0},gripFits{0};
 
 using Update=void(*)(RE::NiNode*,RE::NiUpdateData&,std::uint32_t);
 using WorldUpdate=void(*)(RE::NiNode*,RE::NiUpdateData*);
@@ -108,18 +109,18 @@ inline M PoseHeldAction(const M& base,const Gesture& action,const Gesture* hold,
  return ClearTorso(start,end,route.side,route.front)?rot:base;
 }
 
-inline void ApplyPalmGrip(RE::NiNode* grip,const Gesture& hold){
+inline bool ApplyPalmGrip(RE::NiNode* grip,const Gesture& hold){
  using namespace heldpose;
  auto* hand=hold.chain[2];
- if(!grip||!grip->parent||!hand||!hand->parent||!hold.root)return;
+ if(!grip||!grip->parent||!hand||!hand->parent||!hold.root)return false;
  const auto hw=hand->parent->world*hand->local;
  const auto& pw=grip->parent->world;
  const float scale=grip->local.scale;
- if(!(hw.scale>.25f&&hw.scale<4.f&&pw.scale>.25f&&pw.scale<4.f&&scale>.25f&&scale<4.f))return;
+ if(!(hw.scale>.25f&&hw.scale<4.f&&pw.scale>.25f&&pw.scale<4.f&&scale>.25f&&scale<4.f))return false;
  const auto i0=HeldSegment(hand,hold.finger[0]),i1=HeldSegment(hand,hold.finger[1]);
  const auto p0=HeldSegment(hand,hold.finger[2]),p1=HeldSegment(hand,hold.finger[3]);
  const auto usable=[](V v){const float n=Len(v);return n>1.f&&n<20.f;};
- if(!usable(i0)||!usable(i1)||!usable(p0)||!usable(p1)||Len(i0-p0)<.4f)return;
+ if(!usable(i0)||!usable(i1)||!usable(p0)||!usable(p1)||Len(i0-p0)<.4f)return false;
  const auto index=i0+(i1-i0)*.48f,pinky=p0+(p1-p0)*.48f;
  const auto h=HeldMatrix(hw.rotate),p=HeldMatrix(pw.rotate);
  V contact=index+(pinky-index)*.22f;
@@ -134,10 +135,11 @@ inline void ApplyPalmGrip(RE::NiNode* grip,const Gesture& hold){
  auto crossbar=Apply(h,pinky-index);crossbar.z=0;
  if(Len(crossbar)<.4f){crossbar=Apply(HeldMatrix(hold.root->world.rotate),V{1,0,0});crossbar.z=0;}
  const auto anchored=FitCrown(HeldVector(pw.translate),p,pw.scale,scale,palm,crossbar);
- if(!anchored.valid||!(Len(anchored.translation-HeldVector(grip->local.translate))<65.f))return;
+ if(!anchored.valid||!(Len(anchored.translation-HeldVector(grip->local.translate))<65.f))return false;
  for(unsigned row=0;row<3;++row)for(unsigned col=0;col<3;++col)
   grip->local.rotate.entry[row][col]=anchored.rotation[row][col];
  grip->local.translate=RE::NiPoint3{anchored.translation.x,anchored.translation.y,anchored.translation.z};
+ return true;
 }
 
 template<class Next>
@@ -148,7 +150,12 @@ void WithGesture(RE::NiNode* node,Next&& next){
  if(hold&&hold->grip==node){
   const auto base=node->local;
   auto* prior=inside;inside=node;
-  ApplyPalmGrip(node,*hold);next();
+  const bool fit=ApplyPalmGrip(node,*hold);
+  if(traceGrip.load(std::memory_order_relaxed)){
+   gripCalls.fetch_add(1,std::memory_order_relaxed);
+   if(fit)gripFits.fetch_add(1,std::memory_order_relaxed);
+  }
+  next();
   node->local=base;inside=prior;
   return;
  }
