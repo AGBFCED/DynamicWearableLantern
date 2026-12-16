@@ -1,12 +1,12 @@
 # DynamicWearableLantern
 
-**현재 테스트판: 0.8.0 / Skyrim SE 1.5.97**
+**현재 테스트판: 0.8.1 / Skyrim SE 1.5.97**
 
-- 손 랜턴 본체, 기존 불꽃, 광원이 같은 HDT-SMP 샘플 좌표를 사용한다. HUD 수동 소등 속도가 기존 이벤트 설정에 선형으로 연동되며 잔량 %가 조금 왼쪽으로 이동했다.
-- 0.8.0 MO2 ZIP은 채팅과 라이브러리의 스카이림 랜턴 모드 폴더에서 제공한다. [설치·인게임 확인](docs/0.8.0/IN_GAME_TEST_KO.md) · [변경 기록](CHANGELOG.md) · [체크리스트](TODO.md)
-- [실제 DLL 소스](https://github.com/Hantoosa/DynamicWearableLantern/tree/890ce4fae1a456fc2a8815b247cc3f41e7a55c86/Source) · [Windows 빌드](https://github.com/Hantoosa/DynamicWearableLantern/actions/runs/49787898560) · [검증·패키징](tools/checkpoint-0.8.0)
-- SHA-256: `ec9554528a804995840fed0df279765ddc1a6a6085177ac541bde87583787869`
-- Windows 빌드, 7종 불꽃 위치·재질과 HUD를 검증했다. SMP 움직임과 발도 재현은 인게임 확인 전이다.
+- 잡화상인 기름 3~10개·랜턴 14종 중 1~3종 무작위 재입고, 손 랜턴 본체의 실제 HDT-SMP 본 연결, 허리 걸쇠의 허리띠 도달 범위 연장.
+- 0.8.1 한영 MO2 설치본은 채팅과 라이브러리의 스카이림 랜턴 모드 폴더에서 제공한다. [한국어 설치·검증](docs/0.8.1/IN_GAME_TEST_KO.md) · [English instructions](docs/0.8.1/IN_GAME_TEST_EN.md) · [변경 기록](CHANGELOG.md) · [체크리스트](TODO.md)
+- [실제 DLL 소스](https://github.com/Hantoosa/DynamicWearableLantern/tree/eb0ab61c5291a811bfeb6b3c608196f62b73e233/Source) · [Windows 빌드](https://github.com/Hantoosa/DynamicWearableLantern/actions/runs/49791036610) · [검증·패키징](tools/checkpoint-0.8.1)
+- SHA-256: `f57b5776786409c482a0b378a6ee30875bfe7c8d94db458a3aa5fa3cb24f09b6`
+- Windows 빌드, FOMOD 7z 왕복, 재입고 분기 3,752개와 영문·한글 게임 데이터 연결 확인. 실제 상점·장착·HDT 동작은 인게임 확인 전이다.
 
 <details>
 <summary>보존된 초기 DLL 시험판 안내 (0.3.0)</summary>

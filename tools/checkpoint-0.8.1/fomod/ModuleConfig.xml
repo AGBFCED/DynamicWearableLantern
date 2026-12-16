@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
+  <moduleName>Dynamic Wearable Lantern 0.8.1</moduleName>
+  <requiredInstallFiles><folder source="Core" destination="" priority="0"/></requiredInstallFiles>
+  <installSteps order="Explicit">
+    <installStep name="Language / 언어">
+      <optionalFileGroups order="Explicit">
+        <group name="Choose one / 하나만 선택" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="한국어 (Korean)">
+              <description>아이템, HUD, 설정 메뉴, 게임 알림과 안내를 한국어로 설치합니다. 한글을 지원하는 메뉴 글꼴이 필요합니다.</description>
+              <files><folder source="Language/ko" destination="" priority="1"/></files>
+              <typeDescriptor><type name="Recommended"/></typeDescriptor>
+            </plugin>
+            <plugin name="English">
+              <description>Installs English item names, HUD, settings, notifications and documentation.</description>
+              <files><folder source="Language/en" destination="" priority="1"/></files>
+              <typeDescriptor><type name="Optional"/></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+</config>

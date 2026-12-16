@@ -1,0 +1,25 @@
+{
+  "base_esp_sha256": "39e8f00e278398be23cfeab78fccdcc258145eea4c6586b2805a957ab0e60440",
+  "esp_sha256": "58a2eb84c695bb8cecd9dc4966f42632029a1cceb660476e1ea714b1767d07e0",
+  "vendor_stock_local": "815",
+  "new_lists": 470,
+  "merchantable_lanterns": 14,
+  "oil_value": 10,
+  "oil_range_inclusive": [
+    3,
+    10
+  ],
+  "distinct_lantern_count_inclusive": [
+    1,
+    3
+  ],
+  "gear_subsets_by_size": {
+    "1": 14,
+    "2": 91,
+    "3": 364
+  },
+  "maximum_entries_per_list": 182,
+  "resolved_outcomes": 3752,
+  "maximum_tree_depth_to_item": 5,
+  "game_verified": false
+}
