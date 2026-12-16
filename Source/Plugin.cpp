@@ -95,13 +95,13 @@ std::string status="Load a game first.";
 void Status(std::string s){std::scoped_lock g(lock);status=std::move(s);}
 Settings ReadSettings(){
  auto get=[](const wchar_t* k,int d){return static_cast<int>(GetPrivateProfileIntW(L"Runtime",k,GetPrivateProfileIntW(L"DWL",k,d,ini.c_str()),ini.c_str()));};
- return Normalize({get(L"Position",0),get(L"Hotkey",38),get(L"BurnMinutes",30),get(L"AutoRefill",1)!=0,get(L"HudMode",1),get(L"HudSeconds",5),get(L"HudX",1),get(L"HudY",94),get(L"LightRadius",380),get(L"LightBrightness",135),get(L"HudStyle",VanillaHud)});
+ return Normalize({get(L"Position",0),get(L"Hotkey",38),get(L"BurnMinutes",30),get(L"AutoRefill",1)!=0,get(L"HudMode",1),get(L"HudSeconds",5),get(L"HudX",1),get(L"HudY",94),get(L"LightRadius",380),get(L"LightBrightness",135),get(L"HudStyle",VanillaHud),get(L"HudScale",100),get(L"HudLabel",1)!=0,get(L"HudPercent",1)!=0});
 }
 bool WriteSettings(Settings s){
  std::wstring section;
  auto put=[&](const wchar_t* k,int value){section+=k;section+=L'=';section+=std::to_wstring(value);section.push_back(L'\0');};
  put(L"Position",s.position);put(L"Hotkey",s.hotkey);put(L"BurnMinutes",s.burnMinutes);
- put(L"AutoRefill",s.autoRefill);put(L"HudMode",s.hudMode);put(L"HudSeconds",s.hudSeconds);put(L"HudX",s.hudX);put(L"HudY",s.hudY);put(L"LightRadius",s.lightRadius);put(L"LightBrightness",s.lightBrightness);put(L"HudStyle",s.hudStyle);section.push_back(L'\0');
+ put(L"AutoRefill",s.autoRefill);put(L"HudMode",s.hudMode);put(L"HudSeconds",s.hudSeconds);put(L"HudX",s.hudX);put(L"HudY",s.hudY);put(L"LightRadius",s.lightRadius);put(L"LightBrightness",s.lightBrightness);put(L"HudStyle",s.hudStyle);put(L"HudScale",s.hudScale);put(L"HudLabel",s.hudLabel);put(L"HudPercent",s.hudPercent);section.push_back(L'\0');
  return WritePrivateProfileSectionW(L"Runtime",section.c_str(),ini.c_str())!=0;
 }
 void QueueMountPreview();
@@ -573,6 +573,10 @@ void __stdcall Render(){
  SameLine();if(Button("Custom##hudstyle")){draft.hudStyle=CustomHud;previewHud=true;}
  const char* skins[]={"Now using: Vanilla","Now using: Nordic","Now using: Custom"};
  TextUnformatted(skins[Normalize(draft).hudStyle]);
+ const bool sizeChanged=SliderInt("HUD size",&draft.hudScale,25,200,"%d%%");
+ const bool textChanged=Checkbox("Show HUD text (title / ON / OFF)",&draft.hudLabel);
+ const bool valueChanged=Checkbox("Show fuel percentage",&draft.hudPercent);
+ if(sizeChanged||textChanged||valueChanged)previewHud=true;
  if(Button("Reload HUD style")){ReloadHudTheme();previewHud=true;}
  bool styleLoaded;{std::scoped_lock g(lock);styleLoaded=loadedHudTheme;}
  if(draft.hudStyle==CustomHud)TextUnformatted(styleLoaded?"Custom theme: SKSE/Plugins/DWL_HUD.ini":"Custom theme: defaults (DWL_HUD.ini missing, empty or too large)");
@@ -613,7 +617,7 @@ void __stdcall DrawHud(){
  auto* io=GetIO();
  auto* draw=GetForegroundDrawList();
  if(!io||!draw||io->DisplaySize.x<240||io->DisplaySize.y<160)return;
- const float scale=std::min({std::clamp(io->DisplaySize.y/1080.0f,0.85f,1.65f)*theme.scale*0.01f,
+ const float scale=std::min({std::clamp(io->DisplaySize.y/1080.0f,0.85f,1.65f)*HudScaleFactor(view.config.hudScale,theme.scale),
   (io->DisplaySize.x-16.0f)/theme.width,(io->DisplaySize.y-16.0f)/theme.height});
  const auto anchor=HudAnchor(io->DisplaySize.x,io->DisplaySize.y,theme.width*scale,theme.height*scale,view.config);
  const auto xy=[=](float x,float y){return ImVec2(anchor.x+x*scale,anchor.y+y*scale);};
@@ -624,9 +628,12 @@ void __stdcall DrawHud(){
  };
  if(view.config.hudStyle!=CustomHud){
   PaintPresetFuel(view.config.hudStyle,theme,fraction,view.lit,rect);
-  const auto label=theme.title+" "+(view.lit?theme.on:theme.off)+"  "+std::to_string(FuelPercent(view.fuel,view.config))+"%";
-  ImDrawListManager::AddText(draw,xy(26,3),color(HudColor{0,0,0,230}),label.c_str());
-  ImDrawListManager::AddText(draw,xy(25,2),color(theme.label),label.c_str());
+  const auto label=HudReadout(view.config.hudLabel,view.config.hudPercent,theme,view.lit,FuelPercent(view.fuel,view.config));
+  const float labelX=view.config.hudStyle==NordicHud?static_cast<float>(theme.padding):25.f;
+  if(!label.empty()){
+   ImDrawListManager::AddText(draw,xy(labelX+1,3),color(HudColor{0,0,0,230}),label.c_str());
+   ImDrawListManager::AddText(draw,xy(labelX,2),color(theme.label),label.c_str());
+  }
   return;
  }
  const auto b=static_cast<float>(theme.border),w=static_cast<float>(theme.width),h=static_cast<float>(theme.height);
@@ -643,8 +650,8 @@ void __stdcall DrawHud(){
   rect(inset,y+4,inset+11,y+13,theme.frame,2);
   rect(inset+2,y+6,inset+9,y+11,view.lit?theme.fill:theme.track,1);
  }
- if(theme.showText){
-  const auto label=theme.title+" "+(view.lit?theme.on:theme.off)+"  "+std::to_string(FuelPercent(view.fuel,view.config))+"%";
+ const auto label=HudReadout(theme.showText&&view.config.hudLabel,view.config.hudPercent,theme,view.lit,FuelPercent(view.fuel,view.config));
+ if(!label.empty()){
   ImDrawListManager::AddText(draw,xy(inset+(theme.icon?16.0f:0.0f),y),color(theme.label),label.c_str());
  }
 }

@@ -12,6 +12,8 @@ struct Settings {
  int hudMode=EventOnly, hudSeconds=5, hudX=1, hudY=94;
  int lightRadius=380, lightBrightness=135;
  int hudStyle=VanillaHud;
+ int hudScale=100;
+ bool hudLabel=true,hudPercent=true;
  constexpr bool operator==(const Settings&) const = default;
 };
 constexpr Settings Normalize(Settings s) {
@@ -20,6 +22,7 @@ constexpr Settings Normalize(Settings s) {
  s.burnMinutes=std::clamp(s.burnMinutes,1,180);
  if(s.hudMode<Always||s.hudMode>Off)s.hudMode=EventOnly;
  if(s.hudStyle<VanillaHud||s.hudStyle>CustomHud)s.hudStyle=VanillaHud;
+ s.hudScale=std::clamp(s.hudScale,25,200);
  s.hudSeconds=std::clamp(s.hudSeconds,1,30);
  s.hudX=std::clamp(s.hudX,0,100);s.hudY=std::clamp(s.hudY,0,100);
  s.lightRadius=std::clamp(s.lightRadius,100,700);s.lightBrightness=std::clamp(s.lightBrightness,25,250);
