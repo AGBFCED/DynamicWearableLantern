@@ -1,11 +1,11 @@
 # DynamicWearableLantern
 
-**현재 테스트판: 0.6.6 / Skyrim SE 1.5.97**
+**현재 테스트판: 0.6.7 / Skyrim SE 1.5.97**
 
-- 각진 사각형으로 다시 만든 **노드 매듭등**과 **제국군 순찰등**을 포함한 랜턴 7종의 키링 연결부, 자연스러운 광원 밝기 변화, HUD 테마 편집 및 연료 30% 경고.
-- 0.6.6 MO2 ZIP은 채팅과 라이브러리의 스카이림 랜턴 모드 폴더에서 제공한다. [설치·인게임 확인](docs/0.6.6/IN_GAME_TEST_KO.md) · [HUD 편집](docs/0.6.3/HUD_CUSTOM_KO.md) · [변경 기록](CHANGELOG.md) · [체크리스트](TODO.md)
-- [실제 DLL 소스](https://github.com/Hantoosa/DynamicWearableLantern/tree/e2d3864181a309225c429cf21568b3da9f72e339/Source) · [Windows 빌드](https://github.com/Hantoosa/DynamicWearableLantern/actions/runs/49727741487) · [에셋·ESP 도구](tools/checkpoint-0.6.6)
-- ZIP SHA-256: `9e7bba3b3e2d2bc98ba068cc7425599f03ae2e29f06ff291136da9a4aa1a37f8`
+- 각진 사각형으로 다시 만든 **노드 매듭등**과 **제국군 순찰등**을 포함한 랜턴 7종의 허리 방향 본체 기울기와 훅 끝, 광원 밝기 변화 폭 2배, HUD 테마 편집 및 연료 30% 경고.
+- 0.6.7 MO2 ZIP은 채팅과 라이브러리의 스카이림 랜턴 모드 폴더에서 제공한다. [설치·인게임 확인](docs/0.6.7/IN_GAME_TEST_KO.md) · [HUD 편집](docs/0.6.3/HUD_CUSTOM_KO.md) · [변경 기록](CHANGELOG.md) · [체크리스트](TODO.md)
+- [실제 DLL 소스](https://github.com/Hantoosa/DynamicWearableLantern/tree/04669c56a52dc0f77038ff049457b745098aebfe/Source) · [Windows 빌드](https://github.com/Hantoosa/DynamicWearableLantern/actions/runs/49736625227) · [에셋·ESP 도구](tools/checkpoint-0.6.7)
+- ZIP SHA-256: `9c1b162a58d308452d21fe7a549abcd63b00ef81fc686693731242d9af8e69f6`
 - 파일 및 Windows 빌드 검증 완료. 렌더링·판매 및 HUD 페이드는 인게임 재확인 전이다.
 - [0.5.9 비교용 ZIP](dist/0.5.9/DWL_0.5.9_MO2.zip).
 
