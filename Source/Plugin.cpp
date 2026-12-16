@@ -243,6 +243,14 @@ bool AnimSafe(RE::PlayerCharacter* actor){
  auto* camera=RE::PlayerCamera::GetSingleton();
  return camera&&!camera->IsInFirstPerson();
 }
+bool WristOnlyWhileDrawn(RE::PlayerCharacter* actor){
+ if(!SafeRefresh(actor)||!actor->IsWeaponDrawn())return false;
+ auto* camera=RE::PlayerCamera::GetSingleton();
+ if(!camera||camera->IsInFirstPerson())return false;
+ auto* right=actor->GetEquippedObject(false);
+ const auto* w=right?right->As<RE::TESObjectWEAP>():nullptr;
+ return w&&(w->IsOneHandedSword()||w->IsOneHandedDagger()||w->IsOneHandedAxe()||w->IsOneHandedMace());
+}
 bool StartArmMotion(RE::PlayerCharacter* actor,int position,MotionVerb verb,bool held=false){
  const bool carries=held||IsHeldKind(WornLantern(actor));
  const bool lightCue=verb==MotionVerb::Ignite||verb==MotionVerb::Snuff;
@@ -404,7 +412,7 @@ void TraceCamera(RE::PlayerCharacter* actor,int kind,Clock::time_point now){
   if(auto folder=SKSE::log::log_directory()){
    cameraTrace.open(*folder/"DWL-camera.csv",std::ios::out|std::ios::trunc);
    if(cameraTrace){
-    cameraTrace<<"ms,view,kind,matched_clone,opaque_shapes,culled_shapes,nearest_bound_center,nearest_bound_surface\n";
+    cameraTrace<<"ms,view,weapon_drawn,kind,held_equipped,held_clone,trace_kind,matched_clone,nonflame_shapes,culled_shapes,nearest_bound_center,nearest_bound_surface\n";
     cameraTraceStart=now;cameraTraceNext={};
    }
   }
@@ -418,9 +426,20 @@ void TraceCamera(RE::PlayerCharacter* actor,int kind,Clock::time_point now){
  auto* camera=RE::PlayerCamera::GetSingleton();
  auto* root=camera?camera->cameraRoot.get():nullptr;
  if(!actor||!root)return;
- RE::NiAVObject* clone=nullptr;
- if(ValidPresentation(kind))clone=FindHeldClone(actor,Form<RE::TESObjectARMO>(PresentationArmor(kind)),
-  Form<RE::TESObjectARMA>(PresentationAddon(kind)));
+ // If drawing a weapon changes the presentation, sample the exact held slot
+ // even if gameplay fell back to a worn lantern. Never change actor alpha.
+ int held=-1;
+ RE::NiAVObject* heldClone=nullptr;
+ for(int i=kLanternKinds;i<2*kLanternKinds;++i){
+  auto* armor=Form<RE::TESObjectARMO>(PresentationArmor(i));
+  if(!armor||actor->GetWornArmor(armor->GetFormID())!=armor)continue;
+  held=i;
+  heldClone=FindHeldClone(actor,armor,Form<RE::TESObjectARMA>(PresentationAddon(i)));
+  break;
+ }
+ const int traceKind=held>=0?held:kind;
+ auto* clone=held>=0?heldClone:(ValidPresentation(kind)?FindHeldClone(actor,Form<RE::TESObjectARMO>(PresentationArmor(kind)),
+  Form<RE::TESObjectARMA>(PresentationAddon(kind))):nullptr);
  const auto eye=root->world.translate;
  float center=1e9f,surface=1e9f;
  int shapes=0,culled=0;
@@ -447,7 +466,8 @@ void TraceCamera(RE::PlayerCharacter* actor,int kind,Clock::time_point now){
   seek(seek,clone,parentHidden,0);
  }
  const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-cameraTraceStart).count();
- cameraTrace<<ms<<','<<(camera->IsInFirstPerson()?"first":"third_or_other")<<','<<kind<<','<<(clone?1:0)
+ cameraTrace<<ms<<','<<(camera->IsInFirstPerson()?"first":"third_or_other")<<','<<(actor->IsWeaponDrawn()?1:0)
+  <<','<<kind<<','<<(held>=0?1:0)<<','<<(heldClone?1:0)<<','<<traceKind<<','<<(clone?1:0)
   <<','<<shapes<<','<<culled<<','<<(center<1e8f?center:-999.f)<<','<<(surface<1e8f?surface:-999.f)<<'\n';
  cameraTrace.flush();
 }
@@ -525,8 +545,27 @@ void Tick(){
  }
  {std::scoped_lock g(lock);wasBurning=canChange&&state.lit;}
  if(empty&&action.action==ActionCue::Snuff)StopAction(true);
- livearm::Maintain(p->Get3D(false),AnimSafe(p),now);
- livearm::SetHold(p->Get3D(false),IsHeldKind(kind)&&AnimSafe(p));
+ const bool animSafe=AnimSafe(p);
+ livearm::Maintain(p->Get3D(false),animSafe,now);
+ const bool wristOnly=IsHeldKind(kind)&&!animSafe&&WristOnlyWhileDrawn(p);
+ RE::NiNode* heldShield=nullptr;
+ std::optional<RE::NiPoint3> heldFlame;
+ if(IsHeldKind(kind)&&(animSafe||wristOnly)){
+  auto* heldClone=FindHeldClone(p,Form<RE::TESObjectARMO>(PresentationArmor(kind)),
+    Form<RE::TESObjectARMA>(PresentationAddon(kind)));
+  if(heldClone){
+   const auto mount=FindFlameMount(heldClone,kind);
+   if(IsVerifiedLeftMount(mount.bone)){
+    heldFlame=mount.bone->world*mount.center;
+    auto* n=mount.bone;
+    for(unsigned depth=0;n&&depth<24;++depth,n=n->parent){
+     const char* name=n->name.c_str();
+     if(name&&std::string_view(name)=="SHIELD"){heldShield=n;break;}
+    }
+   }
+  }
+ }
+ livearm::SetHold(p->Get3D(false),IsHeldKind(kind)&&(animSafe||wristOnly),heldShield,heldFlame?&*heldFlame:nullptr,wristOnly);
  AdvanceAction(p,canChange,now);
  lastLanternKind=kind;
  if(modelChanged||pending.load()||needsRefresh.load())Apply();
@@ -731,7 +770,23 @@ void __stdcall DrawHud(){
   ImDrawListManager::AddRectFilled(draw,xy(x1,y1),xy(x2,y2),color(c),r*scale,0);
  };
  if(view.config.hudStyle!=CustomHud){
-  PaintPresetFuel(view.config.hudStyle,theme,fraction,view.lit,rect);
+  if(view.config.hudStyle==NordicHud){
+   const auto g=BuildNordicMeter(theme,fraction);
+   if(GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddPolyline")&&GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddConvexPolyFilled")){
+    std::array<ImVec2,6> edge{};
+    for(std::size_t i=0;i<edge.size();++i)edge[i]=xy(g.frame[i].x,g.frame[i].y);
+    if(g.count>=3){
+     std::array<ImVec2,8> oil{};
+     for(int i=0;i<g.count;++i)oil[i]=xy(g.fuel[i].x,g.fuel[i].y);
+     const int first=draw->VtxBuffer.Size;
+     ImDrawListManager::AddConvexPolyFilled(draw,oil.data(),g.count,color(theme.fill));
+     if(GetMenuFrameworkFunction<FARPROC>("igShadeVertsLinearColorGradientKeepAlpha"))
+      ShadeVertsLinearColorGradientKeepAlpha(draw,first,draw->VtxBuffer.Size,xy(0,g.interior[1].y),xy(0,g.interior[4].y),
+       color({248,208,97,255}),color({177,124,34,255}));
+    }
+    ImDrawListManager::AddPolyline(draw,edge.data(),static_cast<int>(edge.size()),color(theme.frame),ImDrawFlags_Closed,std::max(.75f,1.5f*scale));
+   }else PaintNordicScan(g,theme.frame,theme.fill,std::max(.25f,.55f/scale),rect);
+  }else PaintPresetFuel(view.config.hudStyle,theme,fraction,view.lit,rect);
   const auto label=HudReadout(view.config.hudLabel,view.config.hudPercent,theme,view.lit,FuelPercent(view.fuel,view.config));
   const float labelX=view.config.hudStyle==NordicHud?static_cast<float>(theme.padding):25.f;
   if(!label.empty()){

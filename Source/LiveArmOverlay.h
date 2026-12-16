@@ -17,6 +17,8 @@ struct Gesture {
  Clock::time_point start{};
  int position{};
  MotionVerb verb{};
+ heldpose::V shieldDown{},flameLocal{};
+ bool hasFlame{},wristOnly{};
 };
 inline std::atomic<std::shared_ptr<const Gesture>> current;
 inline std::atomic_bool live{false},holdLive{false};
@@ -44,11 +46,17 @@ inline heldpose::V HeldSegment(RE::NiNode* a,RE::NiNode* b){
 }
 inline M PoseHeldCarry(const M& base,const Gesture& hold,int joint){
  using namespace heldpose;
- if(joint<0||joint>=2)return base;
+ if(joint<0||joint>2)return base;
  auto* node=hold.chain[joint];
  if(!node||!node->parent||!hold.root)return base;
  const auto root=HeldMatrix(hold.root->world.rotate);
  const auto parent=HeldMatrix(node->parent->world.rotate);
+ if(joint==2){
+  const auto down=ToLocal(parent,V{0,0,-1});
+  if(Dot(hold.shieldDown,hold.shieldDown)<.5f||Dot(UnitV(Apply(base,hold.shieldDown)),UnitV(down))<-.34f)return base;
+  return Aim(base,hold.shieldDown,down,1.f);
+ }
+ if(hold.wristOnly)return base;
  // Use real bone axes, not a guessed X/Y/Z local bend. Left upper
  // arm stays low; elbow bends forward/up like a torch carry.
  const V axis=joint==0?V{-.15f,.31f,-.93f}:V{-.13f,.67f,.73f};
@@ -67,11 +75,22 @@ inline M PoseHeldAction(const M& base,const Gesture& action,const Gesture* hold,
  if(!(scale>.25f&&scale<4.f))return base;
  const float a=Len(HeldSegment(action.chain[0],action.chain[1]))*scale;
  const float b=Len(HeldSegment(action.chain[1],action.chain[2]))*scale;
- const float wipe=action.verb==MotionVerb::Snuff?std::sin(t*3.14159265f)*3.f:0.f;
- const auto goal=HeldVector(hold->chain[2]->world.translate)+Apply(root,V{wipe,3.f,-8.f}*scale);
- const auto solution=ReachGoal(from,goal,Apply(root,V{.95f,.05f,-.5f}),a,b);
- return Aim(base,HeldSegment(node,action.chain[joint+1]),ToLocal(parent,joint==0?solution.upper:solution.lower),
-  ArmEnvelope(t)*.92f);
+ const auto actorOrigin=HeldVector(action.root->world.translate);
+ const auto actorSpace=[&](V w){return ToLocal(root,w-actorOrigin);};
+ if(!hold->chain[0]||!hold->chain[0]->parent||!hold->chain[2])return base;
+ const auto left=actorSpace(HeldVector(hold->chain[0]->parent->world*hold->chain[0]->local.translate));
+ const auto* hand=hold->chain[2];
+ const auto& hw=hand->world;
+ const auto flame=hold->hasFlame?actorSpace(HeldVector(hw.translate)+Apply(HeldMatrix(hw.rotate),hold->flameLocal*hw.scale)):
+  actorSpace(HeldVector(hw.translate))+V{0,3.f,-8.f}*scale;
+ const auto route=FrontRoute(actorSpace(from),left,flame,a,b,t,action.verb==MotionVerb::Snuff);
+ const auto dir=joint==0?route.bones.upper:route.bones.lower;
+ if(Len(dir)<1.f)return base;
+ const auto limb=HeldSegment(node,action.chain[joint+1]);
+ const auto rot=Aim(base,limb,ToLocal(parent,Apply(root,dir)),Ease(std::min(t,1.f-t)/.15f));
+ const auto start=actorSpace(HeldVector(node->parent->world*node->local.translate));
+ const auto end=start+ToLocal(root,Apply(parent,Apply(rot,limb*std::abs(node->parent->world.scale*node->local.scale))));
+ return ClearTorso(start,end,route.side,route.front)?rot:base;
 }
 
 template<class Next>
@@ -148,7 +167,8 @@ inline bool ResolveChain(Gesture& g){
  }
  return g.chain[0]!=g.chain[1]&&g.chain[1]!=g.chain[2]&&g.chain[0]!=g.chain[2];
 }
-inline void SetHold(RE::NiAVObject* root,bool enabled){
+inline void SetHold(RE::NiAVObject* root,bool enabled,RE::NiNode* shield=nullptr,
+ const RE::NiPoint3* flameWorld=nullptr,bool wristOnly=false){
  if(!enabled||!installed||!root){
   holdLive.store(false,std::memory_order_release);
   holdPose.store({},std::memory_order_release);return;
@@ -156,7 +176,25 @@ inline void SetHold(RE::NiAVObject* root,bool enabled){
  auto currentHold=holdPose.load(std::memory_order_acquire);
  Gesture g{root,{},Clock::now(),kHeldArmPosition,MotionVerb::Ignite};
  if(!ResolveChain(g)){SetHold(nullptr,false);return;}
- if(currentHold&&currentHold->root==root&&currentHold->chain==g.chain)return;
+ g.wristOnly=wristOnly;
+ if(shield&&shield!=g.chain[2]){
+  auto down=heldpose::V{0,-1,0};
+  for(unsigned depth=0;shield&&depth<12;++depth){
+   if(shield==g.chain[2]){g.shieldDown=heldpose::UnitV(down);break;}
+   down=heldpose::Apply(HeldMatrix(shield->local.rotate),down);
+   shield=shield->parent;
+  }
+ }
+ if(flameWorld){
+  const auto& hw=g.chain[2]->world;
+  if(hw.scale>.25f&&hw.scale<4.f){
+   const auto v=heldpose::ToLocal(HeldMatrix(hw.rotate),HeldVector(*flameWorld-hw.translate))*(1.f/hw.scale);
+   if(std::isfinite(heldpose::Len(v))&&heldpose::Len(v)<=40.f){g.flameLocal=v;g.hasFlame=true;}
+  }
+ }
+ if(currentHold&&currentHold->root==root&&currentHold->chain==g.chain&&currentHold->wristOnly==g.wristOnly&&
+    heldpose::Len(currentHold->shieldDown-g.shieldDown)<.0001f&&currentHold->hasFlame==g.hasFlame&&
+    heldpose::Len(currentHold->flameLocal-g.flameLocal)<.25f)return;
  holdPose.store(std::make_shared<const Gesture>(g),std::memory_order_release);
  holdLive.store(true,std::memory_order_release);
 }

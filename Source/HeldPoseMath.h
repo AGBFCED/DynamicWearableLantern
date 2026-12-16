@@ -44,4 +44,31 @@ inline Reach ReachGoal(V shoulder,V target,V pole,float a,float b){
  const auto elbow=n*x+bend*std::sqrt(std::max(a*a-x*x,0.f));
  return {elbow,n*d-elbow};
 }
+// Refuse any intersection with the closed actor-space chest corner.
+inline bool ClearTorso(V p,V q,float side,float front){
+ float lo=0.f,hi=1.f;
+ const auto clip=[&](float a,float b,float edge){
+  const float d=b-a;
+  if(std::abs(d)<1e-5f)return a<=edge;
+  const float t=(edge-a)/d;
+  if(d>0.f)hi=std::min(hi,t);else lo=std::max(lo,t);
+  return lo<=hi;
+ };
+ return !clip(p.x,q.x,side)||!clip(p.y,q.y,front);
+}
+struct Route{Reach bones{};float side{},front{};};
+inline Route FrontRoute(V shoulder,V left,V flame,float a,float b,float t,bool snuff){
+ if(!(a>1.f&&b>1.f&&shoulder.x-left.x>a*.3f))return {};
+ const float side=shoulder.x-a*.075f,front=std::max(shoulder.y,left.y)+a*.34f;
+ const V approach{shoulder.x+a*.30f,front+a*.25f,shoulder.z-a*.50f};
+ const V goal{flame.x+(snuff?std::sin(t*6.2831853f)*a*.12f:0.f),std::max(flame.y,front+a*.20f),flame.z};
+ const float across=Ease(std::min(t,1.f-t)/.29f);
+ for(float fraction:{1.f,.84f,.68f,.52f,.36f,.20f,0.f}){
+  const auto reach=ReachGoal(shoulder,approach+(goal-approach)*(across*fraction),{.85f,1.f,-.35f},a,b);
+  const auto elbow=shoulder+reach.upper,wrist=elbow+reach.lower;
+  if(Len(reach.upper)>1.f&&ClearTorso(shoulder,elbow,side,front)&&ClearTorso(elbow,wrist,side,front))
+   return {reach,side,front};
+ }
+ return {};
+}
 }
