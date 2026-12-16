@@ -354,6 +354,15 @@ void UpdateEmbeddedFlame(RE::PlayerCharacter* actor,int kind,bool lit,Clock::tim
   hide(false);
   if(auto* first=actor->Get3D(true);first&&first!=actor->Get3D(false))hide(true);
  }
+ if(!IsHeldKind(kind)&&actor){
+  // Even if left-rig validation rejects the held item, its installed
+  // ON variant must remain culled while the waist representation wins.
+  for(int h=kLanternKinds;h<2*kLanternKinds;++h){
+   auto* a=Form<RE::TESObjectARMO>(PresentationArmor(h));
+   if(a&&actor->GetWornArmor(a->GetFormID())==a)
+    SyncEmbeddedFlame(actor,h,false,a,Form<RE::TESObjectARMA>(PresentationAddon(h)));
+  }
+ }
  const auto result=SyncEmbeddedFlame(actor,kind,lit,
   ValidPresentation(kind)?Form<RE::TESObjectARMO>(PresentationArmor(kind)):nullptr,
   ValidPresentation(kind)?Form<RE::TESObjectARMA>(PresentationAddon(kind)):nullptr);
