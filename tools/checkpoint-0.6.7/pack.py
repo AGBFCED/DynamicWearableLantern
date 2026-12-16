@@ -24,10 +24,10 @@ directory=Path('overlay')
 files={p.relative_to(directory).as_posix():p.read_bytes() for p in directory.rglob('*.nif')}
 assert len(files)==42
 assert all(k in orig and b!=orig[k] and not k.endswith('World_OFF.nif') and (b'_EmbeddedFlame056' in b)==('_ON' in k) for k,b in files.items())
-qa={n:Path(n).read_bytes() for n in ('mesh-qa.txt','link-qa.txt','light-qa.txt')}
-assert len(qa['mesh-qa.txt'].splitlines())==42 and len(qa['link-qa.txt'].splitlines())==9
+qa={n:Path(n).read_bytes() for n in ('mesh-qa.txt','tip-qa.txt','link-qa.txt','light-qa.txt')}
+assert len(qa['mesh-qa.txt'].splitlines())==42 and len(qa['link-qa.txt'].splitlines())==9 and len(qa['tip-qa.txt'].splitlines())==43
 result={
- 'version':'0.6.7','base_zip_sha256':oldsha,'wearable_meshes':42,'body_tilt_degrees':10,'brightness_modulation':[.81,1.19],
+ 'version':'0.6.7','base_zip_sha256':oldsha,'wearable_meshes':42,'body_tilt_degrees':10,'hook_tip_direction':'inward toward the pelvis on all three baked slots','brightness_modulation':[.81,1.19],
  'native_ci':ci,'native_dll_sha256':H(dll),'tested_in_game':False}
 new=files|{path:dll,'README_KO.txt':Path('README_KO.txt').read_bytes(),
  'DWL_0.6.7_검증.txt':b'\n'.join(qa.values()),'DWL_검증결과.json':(json.dumps(result,indent=2)+'\n').encode()}
