@@ -14,5 +14,5 @@ constexpr std::uint32_t PresentationAddon(int id){
  return ValidPresentation(id)?(IsHeldKind(id)?kHeldAddonLocal+HeldFamily(id):lanternFamilies[id].addon):0u;
 }
 constexpr int PresentationRig(int id){return IsHeldKind(id)?2:LanternRig(id);}
-constexpr int kHeldArmPosition=3;
+constexpr int kHeldArmPosition=3,kHeldActionPosition=4;
 }

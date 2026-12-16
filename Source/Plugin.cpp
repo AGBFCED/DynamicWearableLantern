@@ -244,7 +244,10 @@ bool AnimSafe(RE::PlayerCharacter* actor){
  return camera&&!camera->IsInFirstPerson();
 }
 bool StartArmMotion(RE::PlayerCharacter* actor,int position,MotionVerb verb,bool held=false){
- return AnimSafe(actor)&&livearm::Begin(actor->Get3D(false),held||IsHeldKind(WornLantern(actor))?kHeldArmPosition:position,verb,Clock::now());
+ const bool carries=held||IsHeldKind(WornLantern(actor));
+ const bool lightCue=verb==MotionVerb::Ignite||verb==MotionVerb::Snuff;
+ const int pose=carries?(lightCue?kHeldActionPosition:kHeldArmPosition):position;
+ return AnimSafe(actor)&&livearm::Begin(actor->Get3D(false),pose,verb,Clock::now());
 }
 void DropGearGesture(){gearGesture.reset();gearPending=false;}
 class EquipListener final:public RE::BSTEventSink<RE::TESEquipEvent>{

@@ -1,0 +1,47 @@
+#pragma once
+#include "LanternArms.h"
+namespace dwl::heldpose {
+struct V {
+ float x{},y{},z{};
+ V operator+(V a)const{return {x+a.x,y+a.y,z+a.z};}
+ V operator-(V a)const{return {x-a.x,y-a.y,z-a.z};}
+ V operator*(float a)const{return {x*a,y*a,z*a};}
+};
+inline float Dot(V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;}
+inline float Len(V a){return std::sqrt(Dot(a,a));}
+inline V UnitV(V a){const float l=Len(a);return l>.0001f&&std::isfinite(l)?a*(1.f/l):V{};}
+inline V Cross(V a,V b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
+inline V Apply(const M& r,V a){return {Dot({r[0][0],r[0][1],r[0][2]},a),
+ Dot({r[1][0],r[1][1],r[1][2]},a),Dot({r[2][0],r[2][1],r[2][2]},a)};}
+inline V ToLocal(const M& r,V a){return {Dot({r[0][0],r[1][0],r[2][0]},a),
+ Dot({r[0][1],r[1][1],r[2][1]},a),Dot({r[0][2],r[1][2],r[2][2]},a)};}
+inline Q Multiply(Q a,Q b){
+ return Unit({a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y,a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x,
+ a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w,a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z});
+}
+inline M Aim(const M& base,V limb,V target,float strength){
+ if(!(strength>0.f))return base;
+ const auto a=UnitV(Apply(base,limb)),b=UnitV(target);
+ if(Dot(a,a)<.5f||Dot(b,b)<.5f)return base;
+ const float d=std::clamp(Dot(a,b),-1.f,1.f);
+ auto c=Cross(a,b);
+ Q q{};
+ if(d<-.999f){
+  c=UnitV(Cross(a,std::abs(a.z)<.8f?V{0,0,1}:V{0,1,0}));
+  q={c.x,c.y,c.z,0};
+ }else q=Unit({c.x,c.y,c.z,1.f+d});
+ return ToM(Multiply(Nlerp({},q,std::clamp(strength,0.f,1.f)),ToQ(base)));
+}
+struct Reach{V upper,lower;};
+inline Reach ReachGoal(V shoulder,V target,V pole,float a,float b){
+ if(!(a>1.f&&b>1.f))return {};
+ const V ray=target-shoulder,n=UnitV(ray);
+ if(Dot(n,n)<.5f)return {};
+ const float d=std::clamp(Len(ray),std::abs(a-b)+.3f,a+b-.3f);
+ const float x=(a*a-b*b+d*d)/(2.f*d);
+ auto bend=UnitV(pole-n*Dot(pole,n));
+ if(Dot(bend,bend)<.5f)bend=UnitV(Cross(n,std::abs(n.z)<.8f?V{0,0,1}:V{0,1,0}));
+ const auto elbow=n*x+bend*std::sqrt(std::max(a*a-x*x,0.f));
+ return {elbow,n*d-elbow};
+}
+}
