@@ -35,6 +35,7 @@ jobs:
           path: C:/dwl-vcpkg-cache
           key: dwl-vcpkg-win2022-release-v2-${{ steps.image.outputs.version }}-${{ hashFiles('Source/vcpkg*.json', 'Source/triplets/*.cmake') }}
           restore-keys: |
+            dwl-vcpkg-win2022-release-v2-${{ steps.image.outputs.version }}-
             dwl-vcpkg-win2022-release-v1-${{ hashFiles('Source/vcpkg*.json', 'Source/triplets/*.cmake') }}
       - name: Fetch SKSE Menu Framework headers
         shell: pwsh
@@ -48,8 +49,26 @@ jobs:
           $header = (Get-ChildItem SMF_API -Recurse -Filter SKSEMenuFramework.h | Select-Object -First 1).DirectoryName
           if (!$header) { throw 'SKSEMenuFramework.h not found' }
           "SMF_HEADER_DIR=$header" >> $env:GITHUB_ENV
-      - name: Configure and install Release dependencies
+      - name: Install Release dependencies (live vcpkg output)
         timeout-minutes: 40
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $v = $env:VCPKG_INSTALLATION_ROOT
+          if (!$v) { $v = 'C:/vcpkg' }
+          Write-Host "Runner image: $env:ImageVersion"
+          & "$v/vcpkg.exe" version
+          New-Item -ItemType Directory -Force build-native | Out-Null
+          & "$v/vcpkg.exe" install --triplet=x64-windows-static-md-release --host-triplet=x64-windows "--overlay-triplets=$PWD/Source/triplets" "--x-manifest-root=$PWD/Source" "--x-install-root=$PWD/build-native/vcpkg_installed" | Tee-Object -FilePath build-native/vcpkg-manifest-install.log
+      - name: Save compiled dependencies before plugin build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:/dwl-vcpkg-cache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Configure CMake using installed dependencies
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -58,13 +77,7 @@ jobs:
           if (!$v) { $v = 'C:/vcpkg' }
           $header = $env:SMF_HEADER_DIR
           if (!$header) { throw 'SKSE Menu Framework headers not set' }
-          cmake -S Source -B build-native -G "Visual Studio 17 2022" -A x64 "-DCMAKE_TOOLCHAIN_FILE=$v/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=x64-windows-static-md-release" "-DVCPKG_OVERLAY_TRIPLETS=$PWD/Source/triplets" "-DSMF_HEADER_DIR=$header"
-      - name: Save compiled dependencies before plugin build
-        if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: C:/dwl-vcpkg-cache
-          key: ${{ steps.cache.outputs.cache-primary-key }}
+          cmake -S Source -B build-native -G "Visual Studio 17 2022" -A x64 "-DCMAKE_TOOLCHAIN_FILE=$v/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=x64-windows-static-md-release" "-DVCPKG_OVERLAY_TRIPLETS=$PWD/Source/triplets" "-DSMF_HEADER_DIR=$header" "-DVCPKG_MANIFEST_INSTALL=OFF"
       - name: Compile DWL DLL
         shell: pwsh
         run: |
@@ -92,7 +105,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Upload configure diagnostics
-        if: always()
+        if: always() && !cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: DWL-build-logs
