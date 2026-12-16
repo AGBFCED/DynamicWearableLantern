@@ -15,10 +15,39 @@ inline bool ClosePoint(const RE::NiPoint3& a,const RE::NiPoint3& b,float max){
  const float x=a.x-b.x,y=a.y-b.y,z=a.z-b.z;
  return x*x+y*y+z*z<=max*max;
 }
-inline bool SameMountPose(const RE::NiTransform& a,const RE::NiTransform& b){
- if(!ClosePoint(a.translate,b.translate,.10f)||!(std::abs(a.scale-b.scale)<.01f))return false;
+// Per-slot local yaw measured on the actual fixed loops. The new
+// front-left model is already mirrored after re-equip. An old worn clone
+// needs this extra yaw when moved live instead of loading a new NIF.
+inline constexpr float kBakedHeading[3][3]={
+ {0.99933484f,2.09676118f,-2.14234929f},  // Imperial
+ {0.97663363f,2.07400199f,-2.16509836f},  // Nordic
+ {1.02203736f,2.11955630f,-2.11955205f}   // Five racial models
+};
+inline float MoveHeading(int kind,int from,int to,float prior) {
+ const auto& yaw=kBakedHeading[kind<2?kind:2];
+ return prior+yaw[to]-yaw[from];
+}
+inline RE::NiTransform WithHeading(RE::NiTransform base,float yaw){
+ const float c=std::cos(yaw),s=std::sin(yaw);
+ for(unsigned i=0;i<3;++i){
+  const float x=base.rotate.entry[i][0],y=base.rotate.entry[i][1];
+  base.rotate.entry[i][0]=c*x+s*y;
+  base.rotate.entry[i][1]=-s*x+c*y;
+ }
+ return base;
+}
+inline bool ReadHeading(const RE::NiTransform& actual,const RE::NiTransform& base,float& yaw){
+ if(!ClosePoint(actual.translate,base.translate,.10f)||!(std::abs(actual.scale-base.scale)<.01f))return false;
+ float c=0,s=0;
+ for(unsigned i=0;i<3;++i){
+  c+=base.rotate.entry[i][0]*actual.rotate.entry[i][0];
+  s+=base.rotate.entry[i][1]*actual.rotate.entry[i][0];
+ }
+ if(!std::isfinite(c)||!std::isfinite(s)||std::abs(c*c+s*s-1.f)>.025f)return false;
+ yaw=std::atan2(s,c);
+ const auto expected=WithHeading(base,yaw);
  for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j)
-  if(!(std::abs(a.rotate.entry[i][j]-b.rotate.entry[i][j])<.01f))return false;
+  if(!(std::abs(actual.rotate.entry[i][j]-expected.rotate.entry[i][j])<.014f))return false;
  return true;
 }
 inline RE::NiNode* MountSkinBone(RE::NiAVObject* root,const RE::BSFixedString& name){
@@ -44,16 +73,21 @@ inline bool ApplyLiveMount(RE::PlayerCharacter* actor,RE::TESObjectARMO* armor,R
   if(!anchor||!swing||anchor==swing||!anchor->parent||anchor->parent!=swing->parent||anchor->parent->name!=pelvis)continue;
   auto* parent=anchor->parent;
   const auto old=anchor->local;
-  if(!SameMountPose(old,MountPose(0))&&!SameMountPose(old,MountPose(1))&&!SameMountPose(old,MountPose(2)))continue;
-  if(move&&!SameMountPose(old,target)){
-   const auto newSwing=(target*old.Invert())*swing->local;
+  int from=-1;
+  float yaw=0;
+  for(int i=0;i<3;++i)if(ReadHeading(old,MountPose(i),yaw)){from=i;break;}
+  if(from<0)continue;
+  if(move&&from!=pos){
+   const auto targetOriented=WithHeading(target,MoveHeading(kind,from,pos,yaw));
+   const auto newSwing=(targetOriented*old.Invert())*swing->local;
    if(!ClosePoint(newSwing.translate,target.translate,5.f)||!(std::abs(newSwing.scale-1.f)<.05f))continue;
-   anchor->local=target;swing->local=newSwing;
+   anchor->local=targetOriented;swing->local=newSwing;
    RE::NiUpdateData update{};
    anchor->UpdateWorldData(&update);swing->UpdateWorldData(&update);
   }
   const auto worldAnchor=parent->world*target.translate;
-  if(SameMountPose(anchor->local,target)&&ClosePoint(anchor->world.translate,worldAnchor,.35f)&&ClosePoint(swing->world.translate,worldAnchor,5.f))return true;
+  float verifiedYaw=0;
+  if(ReadHeading(anchor->local,target,verifiedYaw)&&ClosePoint(anchor->world.translate,worldAnchor,.35f)&&ClosePoint(swing->world.translate,worldAnchor,5.f))return true;
  }
  return false;
 }
