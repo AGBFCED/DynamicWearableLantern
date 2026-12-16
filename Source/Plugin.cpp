@@ -14,6 +14,7 @@
 #include <cstring>
 #include "State.h"
 #include "HudTheme.h"
+#include "HudSkins.h"
 #include "LanternCue.h"
 #include "LiveArmOverlay.h"
 #include "MerchantStock.h"
@@ -94,13 +95,13 @@ std::string status="Load a game first.";
 void Status(std::string s){std::scoped_lock g(lock);status=std::move(s);}
 Settings ReadSettings(){
  auto get=[](const wchar_t* k,int d){return static_cast<int>(GetPrivateProfileIntW(L"Runtime",k,GetPrivateProfileIntW(L"DWL",k,d,ini.c_str()),ini.c_str()));};
- return Normalize({get(L"Position",0),get(L"Hotkey",38),get(L"BurnMinutes",30),get(L"AutoRefill",1)!=0,get(L"HudMode",1),get(L"HudSeconds",5),get(L"HudX",1),get(L"HudY",94),get(L"LightRadius",380),get(L"LightBrightness",135)});
+ return Normalize({get(L"Position",0),get(L"Hotkey",38),get(L"BurnMinutes",30),get(L"AutoRefill",1)!=0,get(L"HudMode",1),get(L"HudSeconds",5),get(L"HudX",1),get(L"HudY",94),get(L"LightRadius",380),get(L"LightBrightness",135),get(L"HudStyle",VanillaHud)});
 }
 bool WriteSettings(Settings s){
  std::wstring section;
  auto put=[&](const wchar_t* k,int value){section+=k;section+=L'=';section+=std::to_wstring(value);section.push_back(L'\0');};
  put(L"Position",s.position);put(L"Hotkey",s.hotkey);put(L"BurnMinutes",s.burnMinutes);
- put(L"AutoRefill",s.autoRefill);put(L"HudMode",s.hudMode);put(L"HudSeconds",s.hudSeconds);put(L"HudX",s.hudX);put(L"HudY",s.hudY);put(L"LightRadius",s.lightRadius);put(L"LightBrightness",s.lightBrightness);section.push_back(L'\0');
+ put(L"AutoRefill",s.autoRefill);put(L"HudMode",s.hudMode);put(L"HudSeconds",s.hudSeconds);put(L"HudX",s.hudX);put(L"HudY",s.hudY);put(L"LightRadius",s.lightRadius);put(L"LightBrightness",s.lightBrightness);put(L"HudStyle",s.hudStyle);section.push_back(L'\0');
  return WritePrivateProfileSectionW(L"Runtime",section.c_str(),ini.c_str())!=0;
 }
 void QueueMountPreview();
@@ -567,9 +568,14 @@ void __stdcall Render(){
  bool preview=previewHud.load();
  if(Checkbox("Preview HUD position",&preview))previewHud=preview;
  if(xChanged||yChanged)previewHud=true;
+ if(Button("HUD style: Vanilla")){draft.hudStyle=VanillaHud;previewHud=true;}
+ SameLine();if(Button("Nordic##hudstyle")){draft.hudStyle=NordicHud;previewHud=true;}
+ SameLine();if(Button("Custom##hudstyle")){draft.hudStyle=CustomHud;previewHud=true;}
+ const char* skins[]={"Now using: Vanilla","Now using: Nordic","Now using: Custom"};
+ TextUnformatted(skins[Normalize(draft).hudStyle]);
  if(Button("Reload HUD style")){ReloadHudTheme();previewHud=true;}
  bool styleLoaded;{std::scoped_lock g(lock);styleLoaded=loadedHudTheme;}
- TextUnformatted(styleLoaded?"HUD style: SKSE/Plugins/DWL_HUD.ini":"HUD style: defaults (DWL_HUD.ini missing, empty or too large)");
+ if(draft.hudStyle==CustomHud)TextUnformatted(styleLoaded?"Custom theme: SKSE/Plugins/DWL_HUD.ini":"Custom theme: defaults (DWL_HUD.ini missing, empty or too large)");
  if(Button("Refill with one Lantern Oil")){refillRequested=true;Status("Close the menu to refill.");}
  if(Button("Restore defaults"))draft=Settings{};
  if(draft!=active.config)ChangeConfig(draft);
@@ -598,7 +604,7 @@ void __stdcall DrawHud(){
  {
   std::scoped_lock g(lock);
   if(!preview&&(menuOpen.load()||!ready.load()||!ShowHud(state.config,equipped,hudPlayable,Clock::now()<hudUntil)))return;
-  view=state;theme=hudTheme;
+  view=state;theme=HudThemeFor(view.config.hudStyle,hudTheme);
   if(!preview&&view.config.hudMode==EventOnly)opacity=EventOpacity(
    std::chrono::duration_cast<std::chrono::milliseconds>(hudUntil-Clock::now()).count());
  }
@@ -616,6 +622,13 @@ void __stdcall DrawHud(){
  const auto rect=[&](float x1,float y1,float x2,float y2,HudColor c,float r){
   ImDrawListManager::AddRectFilled(draw,xy(x1,y1),xy(x2,y2),color(c),r*scale,0);
  };
+ if(view.config.hudStyle!=CustomHud){
+  PaintPresetFuel(view.config.hudStyle,theme,fraction,view.lit,rect);
+  const auto label=theme.title+" "+(view.lit?theme.on:theme.off)+"  "+std::to_string(FuelPercent(view.fuel,view.config))+"%";
+  ImDrawListManager::AddText(draw,xy(26,3),color(HudColor{0,0,0,230}),label.c_str());
+  ImDrawListManager::AddText(draw,xy(25,2),color(theme.label),label.c_str());
+  return;
+ }
  const auto b=static_cast<float>(theme.border),w=static_cast<float>(theme.width),h=static_cast<float>(theme.height);
  if(b>0)rect(0,0,w,h,theme.frame,static_cast<float>(theme.radius));
  rect(b,b,w-b,h-b,theme.card,std::max(0.0f,theme.radius-b));
