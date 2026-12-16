@@ -15,6 +15,7 @@
 #include "LiveArmOverlay.h"
 #include "MerchantStock.h"
 #include "NativeLanternLight.h"
+#include "MountPlacement.h"
 #include "EmbeddedFlame.h"
 #include "SKSEMenuFramework.h"
 
@@ -36,6 +37,24 @@ std::wstring ini;
 std::atomic_bool ready{false}, menuOpen{false}, pending{false}, needsRefresh{false}, sinkReady{false};
 std::atomic_uint64_t generation{0};
 using Clock=std::chrono::steady_clock;
+enum class MountFeedback { Unworn, Requested, Paused, Unsafe, WaitingClone, Verified, Incompatible };
+std::atomic<MountFeedback> mountFeedback{MountFeedback::Unworn};
+// Only the SKSE game queue mutates this bounded refresh transaction.
+int mountAttemptKind=-1,mountAttemptPosition=-1;
+enum class MountAttempt { Fresh, ObserveMoved, ObserveReset };
+MountAttempt mountAttempt=MountAttempt::Fresh;
+Clock::time_point mountReviewAt{};
+const char* MountFeedbackText(){
+ switch(mountFeedback.load()){
+ case MountFeedback::Paused:return "Mount update: game paused. Resume Game or close the menu.";
+ case MountFeedback::Unsafe:return "Mount update: waiting for a safe player state.";
+ case MountFeedback::WaitingClone:return "Mount update: checking the worn lantern model.";
+ case MountFeedback::Verified:return "Mount update: worn model reached the selected position.";
+ case MountFeedback::Incompatible:return "Mount update: worn rig did not reach the selected position. Check for old mesh overrides.";
+ case MountFeedback::Requested:return "Mount update: queued.";
+ default:return "Mount update: preset saved for the next equip.";
+ }
+}
 std::atomic_bool queued{false}, refillRequested{false}, actionPending{false}, equipmentDirty{false}, gearPending{false};
 struct GearGesture {MotionVerb verb;int kind;Clock::time_point earliest,expires;};
 std::optional<GearGesture> gearGesture;
@@ -77,7 +96,7 @@ void ChangeConfig(Settings draft){
   std::scoped_lock g(lock);
   if(draft==state.config)return;
   mountChanged=draft.position!=state.config.position;
-  if(mountChanged)pending=true;
+  if(mountChanged){pending=true;mountFeedback=MountFeedback::Requested;}
   state.Change(draft);
   ++configRevision;settingsDirty=true;settingsDue=Clock::now()+std::chrono::milliseconds(360);
  }
@@ -133,7 +152,8 @@ void Apply(bool force=false){
  const int worn=WornLantern(p);
  // An unpaused SMF overlay does not block model refresh. Real pause,
  // unload and active arm motion do; leave the latest selection pending.
- if(livearm::Active()||Paused()||(worn>=0&&!SafeModelRefresh(p))){pending=true;return;}
+ if(Paused()){pending=true;mountFeedback=MountFeedback::Paused;return;}
+ if(livearm::Active()||action.active()||(worn>=0&&!SafeModelRefresh(p))){pending=true;mountFeedback=MountFeedback::Unsafe;return;}
  Session snapshot;{std::scoped_lock g(lock);snapshot=state;pending=false;}
  bool changed=false, anyForm=false;
  for(int kind=0;kind<2;++kind){
@@ -146,14 +166,33 @@ void Apply(bool force=false){
   }
  }
  if(!anyForm){Status("DWL ESP / forms missing. Check mod installation.");needsRefresh=false;return;}
- if(changed||force)needsRefresh=true;
- if(worn<0){needsRefresh=false;return;}
- if(needsRefresh.load()){
-   // Rebuild the model only for initial installation or a position change.
-   // No per-frame rebuilds, and no actor re-equip or inventory edits.
-   nativeLight.Clear();nativeLightActive=false;
-   p->DoReset3D(false);needsRefresh=false;flameNextCheck={};
+ const int pos=snapshot.config.position;
+ if(worn<0){needsRefresh=false;mountAttemptKind=-1;mountFeedback=MountFeedback::Unworn;return;}
+ if(changed||force||mountAttemptKind!=worn||mountAttemptPosition!=pos){
+  mountAttemptKind=worn;mountAttemptPosition=pos;mountAttempt=MountAttempt::Fresh;
  }
+ auto* armor=Form<RE::TESObjectARMO>(armors[worn]);
+ auto* addon=Form<RE::TESObjectARMA>(addons[worn]);
+ const auto now=Clock::now();
+ // Check the actual equipped bones. A successful ARMA SetModel says
+ // nothing about the existing BipedAnim clone surviving a path change.
+ if(mountAttempt==MountAttempt::ObserveMoved&&now<mountReviewAt){needsRefresh=true;return;}
+ if(ApplyLiveMount(p,armor,addon,worn,pos,false)){
+  needsRefresh=false;mountFeedback=MountFeedback::Verified;flameNextCheck={};return;
+ }
+ if(mountAttempt==MountAttempt::Fresh&&ApplyLiveMount(p,armor,addon,worn,pos,true)){
+  mountAttempt=MountAttempt::ObserveMoved;mountReviewAt=now+std::chrono::milliseconds(90);
+  mountFeedback=MountFeedback::WaitingClone;needsRefresh=true;flameNextCheck={};return;
+ }
+ if(mountAttempt!=MountAttempt::ObserveReset){
+  // One fallback for legacy/incomplete clones. Do not churn mannequin,
+  // armor inventory or unrelated equip slots, and never loop player resets.
+  mountAttempt=MountAttempt::ObserveReset;mountReviewAt=now+std::chrono::milliseconds(950);
+  nativeLight.Clear();nativeLightActive=false;
+  p->DoReset3D(false);flameNextCheck={};
+ }
+ if(now<mountReviewAt){needsRefresh=true;mountFeedback=MountFeedback::WaitingClone;}
+ else{needsRefresh=false;mountFeedback=MountFeedback::Incompatible;}
 
 }
 // Inventory, equipment and model operations stay on Skyrim's game thread.
@@ -296,7 +335,10 @@ const char* EmbeddedFlameStatus(){
  }
 }
 void PreviewMount(RE::PlayerCharacter* p,Clock::time_point now){
- if(!SafeModelRefresh(p)||livearm::Active()||action.active())return;
+ if(!SafeModelRefresh(p)||livearm::Active()||action.active()){
+  if(pending.load()||needsRefresh.load())mountFeedback=Paused()?MountFeedback::Paused:MountFeedback::Unsafe;
+  return;
+ }
  if(pending.load()||needsRefresh.load())Apply();
  if(!SafeModelRefresh(p))return;
  const int kind=WornLantern(p);
@@ -320,9 +362,10 @@ void Tick(){
   }else if(menuOpen.load()&&SafeModelRefresh(p)){
    // Also retry if the engine was briefly blocked or the worn 3D is rebuilding.
    PreviewMount(p,now);
-  }else if(menuOpen.load()&&nativeLight.IsRegistered()){
+  }else if(menuOpen.load()){
+   if(pending.load()||needsRefresh.load())mountFeedback=Paused()?MountFeedback::Paused:MountFeedback::Unsafe;
    Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
-   nativeLight.UpdateTuning(ComputeLightSettings(snapshot.config,snapshot.fuel));
+   if(nativeLight.IsRegistered())nativeLight.UpdateTuning(ComputeLightSettings(snapshot.config,snapshot.fuel));
   }
   std::scoped_lock g(lock);hudPlayable=false;lastTick=now;wasBurning=false;
   return;
@@ -334,6 +377,7 @@ void Tick(){
  const auto gearVerb=EquipmentGesture(previous,kind,equipObserved,equipmentDirty.exchange(false));
  equipObserved=true;
  if(modelChanged){
+  mountAttemptKind=-1;
   const bool pendingToggle=kind>=0&&deferredToggle;
   if(action.active())StopAction(true);
   livearm::Cancel();
@@ -510,7 +554,7 @@ void __stdcall Render(){
  FlushSettings();
  if(writeFailed)TextUnformatted("INI write failed; settings still apply to this game session.");
  else TextUnformatted("Changes save automatically. Position previews live when safe.");
- if(pending.load())TextUnformatted("Mount update pending until the game can safely refresh equipment.");
+ TextUnformatted(MountFeedbackText());
  Separator();
  TextUnformatted(active.lit?"Requested state: ON":"Requested state: OFF");
  TextUnformatted(info.c_str());
@@ -575,6 +619,7 @@ void RegisterMenu(){
 void ResetTransient(){
  FlushSettings(true);previewHud=false;
  StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;lastFlameKind=-2;lastFlameLit=false;flameNextCheck={};flameStatus=FlameStatus::NoLantern;
+ mountAttemptKind=mountAttemptPosition=-1;mountFeedback=MountFeedback::Unworn;
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
  nativeLight.Clear();nativeLightActive=false;
  std::scoped_lock g(lock);
