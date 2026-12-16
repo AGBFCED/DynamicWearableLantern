@@ -54,16 +54,16 @@ inline M PoseHeldCarry(const M& base,const Gesture& hold,int joint){
  if(!node||!node->parent||!hold.root)return base;
  const auto root=HeldMatrix(hold.root->world.rotate);
  const auto parent=HeldMatrix(node->parent->world.rotate);
+ if(hold.wristOnly)return base; // While drawn only the verified DWL Grip node may move.
  if(joint==2){
   if(hold.grip)return base;
   const auto down=ToLocal(parent,V{0,0,-1});
   if(Dot(hold.shieldDown,hold.shieldDown)<.5f||Dot(UnitV(Apply(base,hold.shieldDown)),UnitV(down))<-.34f)return base;
   return Aim(base,hold.shieldDown,down,1.f);
  }
- if(hold.wristOnly)return base;
  // Use real bone axes, not a guessed X/Y/Z local bend. Left upper
  // arm stays low; elbow bends forward/up like a torch carry.
- const V axis=joint==0?V{-.10f,.39f,-.915f}:V{.20f,.81f,.55f};
+ const V axis=joint==0?V{-.10f,.39f,-.915f}:V{.17f,.87f,.46f};
  return Aim(base,HeldSegment(node,hold.chain[joint+1]),ToLocal(parent,Apply(root,axis)),.98f);
 }
 inline M PoseHeldAction(const M& base,const Gesture& action,const Gesture* hold,int joint,float t){
@@ -78,8 +78,8 @@ inline M PoseHeldAction(const M& base,const Gesture& action,const Gesture* hold,
  const auto scale=std::abs(action.root->world.scale);
  if(!(scale>.25f&&scale<4.f))return base;
  if(joint==2){
-  const float cycle=Ease((t-.26f)/.17f)*(1.f-Ease((t-.64f)/.24f));
-  const float angle=cycle*(action.verb==MotionVerb::Snuff?-.105f:.085f);
+  const float cycle=SmoothGesture((t-.35f)/.17f)*SmoothGesture((.80f-t)/.25f);
+  const float angle=cycle*(action.verb==MotionVerb::Snuff?-.088f:.068f);
   return ToM(HeldMul(ToQ(base),HeldAxis(1,angle)));
  }
  const float a=Len(HeldSegment(action.chain[0],action.chain[1]))*scale;
@@ -103,10 +103,22 @@ inline M PoseHeldAction(const M& base,const Gesture& action,const Gesture* hold,
  const auto dir=joint==0?route.bones.upper:route.bones.lower;
  if(Len(dir)<1.f)return base;
  const auto limb=HeldSegment(node,action.chain[joint+1]);
- const auto rot=Aim(base,limb,ToLocal(parent,inWorld(dir)),Ease(std::min(t,1.f-t)/.26f)*.97f);
+ const auto rot=Aim(base,limb,ToLocal(parent,inWorld(dir)),SwitchEnvelope(t)*.91f);
  const auto start=local(HeldVector(node->parent->world*node->local.translate));
  const auto end=start+orientation(Apply(parent,Apply(rot,limb*std::abs(node->parent->world.scale*node->local.scale))));
- return ClearTorso(start,end,route.side,route.front)?rot:base;
+ if(ClearTorso(start,end,route.side,route.front))return rot;
+ const auto baseEnd=start+orientation(Apply(parent,Apply(base,limb*std::abs(node->parent->world.scale*node->local.scale))));
+ if(!ClearTorso(start,baseEnd,route.side,route.front))return base;
+ // Where this joint's blend hits the chest, approach the safe boundary
+ // smoothly instead of snapping directly to the live pose.
+ float lo=0.f,hi=1.f;M best=base;
+ for(unsigned i=0;i<7;++i){
+  const float weight=(lo+hi)*.5f;
+  const auto trial=ToM(Nlerp(ToQ(base),ToQ(rot),weight));
+  const auto trialEnd=start+orientation(Apply(parent,Apply(trial,limb*std::abs(node->parent->world.scale*node->local.scale))));
+  if(ClearTorso(start,trialEnd,route.side,route.front)){best=trial;lo=weight;}else hi=weight;
+ }
+ return best;
 }
 
 inline bool ApplyPalmGrip(RE::NiNode* grip,const Gesture& hold){
@@ -180,10 +192,9 @@ void WithGesture(RE::NiNode* node,Next&& next){
  else if(staged&&gesture->position==kHeldArmPosition)
   rotation=OverlayHeldArm(m,g,gesture->verb,t,false);
  else if(staged){
-  const auto shaped=OverlayArm(m,gesture->position,gesture->verb,g,t);
   if(gesture->verb==MotionVerb::Ignite||gesture->verb==MotionVerb::Snuff)
-   rotation=ToM(Nlerp(ToQ(m),ToQ(shaped),.68f));
-  else rotation=shaped;
+   rotation=ToM(Nlerp(ToQ(m),SampleArm(gesture->position,gesture->verb,g,t),SwitchEnvelope(t)*.60f));
+  else rotation=OverlayArm(m,gesture->position,gesture->verb,g,t);
  }
  auto* prior=inside;
  inside=node;

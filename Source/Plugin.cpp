@@ -71,7 +71,7 @@ HANDLE tickTimer=nullptr;
 Clock::time_point settingsDue{};
 std::uint64_t configRevision=0;
 bool settingsDirty=false,settingsWriteFailed=false;
-Clock::time_point lastTick{}, hudUntil{};  // lastTick is game-thread only; hudUntil protected by lock
+Clock::time_point lastTick{}, hudUntil{}, hudOffUntil{};  // lastTick is game-thread only; hudUntil protected by lock
 bool wasBurning=false, equipped=false, hudPlayable=false, lastFlameLit=false;
 int lastFlameKind=-2;
 Clock::time_point flameNextCheck{};
@@ -101,6 +101,7 @@ void ChangeConfig(Settings draft){
   if(draft==state.config)return;
   mountChanged=draft.position!=state.config.position;
   if(mountChanged){pending=true;mountFeedback=MountFeedback::Requested;}
+  if(draft.hudMode!=state.config.hudMode){hudOffUntil={};hudUntil={};}
   state.Change(draft);
   ++configRevision;settingsDirty=true;settingsDue=Clock::now()+std::chrono::milliseconds(360);
  }
@@ -220,7 +221,7 @@ bool ConsumeOil(RE::PlayerCharacter* p){
  p->RemoveItem(oil,1,RE::ITEM_REMOVE_REASON::kRemove,nullptr,nullptr);
  return count()<before;
 }
-void RevealHud(Clock::time_point now){hudUntil=now+std::chrono::seconds(state.config.hudSeconds);} // lock held
+void RevealHud(Clock::time_point now){hudOffUntil={};hudUntil=now+std::chrono::seconds(state.config.hudSeconds);} // lock held
 std::int64_t Millis(Clock::time_point now){
  return std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
 }
@@ -232,7 +233,10 @@ bool AnimSafe(RE::PlayerCharacter* actor){
  return camera&&!camera->IsInFirstPerson();
 }
 bool WristOnlyWhileDrawn(RE::PlayerCharacter* actor){
- if(!SafeRefresh(actor)||!actor->IsWeaponDrawn())return false;
+ // The lantern grip is its own node: combat must not reset it just because
+ // an arm animation would be unsafe. Respect true view/equipment changes.
+ if(!actor||!actor->Get3D(false)||actor->IsDead()||actor->IsOnMount()||
+    actor->IsSwimming()||Paused()||menuOpen.load()||!actor->IsWeaponDrawn())return false;
  auto* camera=RE::PlayerCamera::GetSingleton();
  if(!camera||camera->IsInFirstPerson())return false;
  auto* right=actor->GetEquippedObject(false);
@@ -335,7 +339,11 @@ bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
   std::scoped_lock g(lock);
   const bool on=cue==ActionCue::Ignite;
   if(state.lit==on)return false;
-  state.lit=on;RevealHud(now);
+  state.lit=on;
+  if(cue==ActionCue::Snuff&&(state.config.hudMode==WhileLit||state.config.hudMode==EventOnly)){
+   hudUntil={};
+   hudOffUntil=now+std::chrono::milliseconds(kManualHudOffFadeMs);
+  }else RevealHud(now);
  }
  lastTick=now;wasBurning=false;
  return true;
@@ -431,7 +439,7 @@ void TraceCamera(RE::PlayerCharacter* actor,int kind,Clock::time_point now){
   if(auto folder=SKSE::log::log_directory()){
    cameraTrace.open(*folder/"DWL-camera.csv",std::ios::out|std::ios::trunc);
    if(cameraTrace){
-    cameraTrace<<"ms,view,weapon_drawn,kind,held_equipped,held_clone,trace_kind,matched_clone,nonflame_shapes,culled_shapes,nearest_bound_center,nearest_bound_surface,clone_epoch,on_player_tree,clone_app_culled,ancestor_app_culled,clone_in_frustum,shapes_in_frustum,flame_skin,verified_left,grip_matches,grip_calls,grip_fits,crown_to_hand,paused\n";
+    cameraTrace<<"ms,view,weapon_drawn,kind,held_equipped,held_clone,trace_kind,matched_clone,nonflame_shapes,culled_shapes,nearest_bound_center,nearest_bound_surface,clone_epoch,on_player_tree,clone_app_culled,ancestor_app_culled,clone_in_frustum,shapes_in_frustum,flame_skin,verified_left,grip_matches,grip_calls,grip_fits,crown_to_hand,paused,right_weapon_type,left_item_present\n";
     cameraTraceStart=now;cameraTraceNext={};priorTracedClone=nullptr;traceCloneEpoch=0;
     livearm::gripCalls=0;livearm::gripFits=0;livearm::traceGrip=true;
    }
@@ -509,13 +517,16 @@ void TraceCamera(RE::PlayerCharacter* actor,int kind,Clock::time_point now){
    break;
   }
  }
+ const auto* rightForm=actor->GetEquippedObject(false);
+ const auto* rightWeapon=rightForm?rightForm->As<RE::TESObjectWEAP>():nullptr;
+ const int rightType=rightWeapon?static_cast<int>(rightWeapon->GetWeaponType()):-1;
  const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-cameraTraceStart).count();
  cameraTrace<<ms<<','<<(camera->IsInFirstPerson()?"first":"third_or_other")<<','<<(actor->IsWeaponDrawn()?1:0)
   <<','<<kind<<','<<(held>=0?1:0)<<','<<(heldClone?1:0)<<','<<traceKind<<','<<(clone?1:0)
   <<','<<shapes<<','<<culled<<','<<(center<1e8f?center:-999.f)<<','<<(surface<1e8f?surface:-999.f)
   <<','<<traceCloneEpoch<<','<<TraceUnder(clone,actor->Get3D(false))<<','<<(clone&&clone->GetAppCulled())<<','<<parentHidden
   <<','<<cloneFrustum<<','<<(frustumSupported?shapeFrustum:-1)<<','<<(mount.bone!=nullptr)<<','<<IsVerifiedLeftMount(mount.bone)<<','<<gripSeen
-  <<','<<livearm::gripCalls.load()<<','<<livearm::gripFits.load()<<','<<crownDistance<<','<<Paused()<<'\n';
+  <<','<<livearm::gripCalls.load()<<','<<livearm::gripFits.load()<<','<<crownDistance<<','<<Paused()<<','<<rightType<<','<<(actor->GetEquippedObject(true)!=nullptr)<<'\n';
  cameraTrace.flush();
 }
 void Tick(){
@@ -570,6 +581,7 @@ void Tick(){
  {
   std::scoped_lock g(lock);
   hudPlayable=true;
+  if(modelChanged||!worn)hudOffUntil={};
   if(worn&&(!equipped||switched))RevealHud(now);
   if(((switched&&!sameLanternTransfer)||(!worn&&equipped))&&state.lit){state.lit=false;}
   equipped=worn;
@@ -616,7 +628,7 @@ void Tick(){
   }
  }
  if(!heldShield||!heldGrip||heldGrip->parent!=heldShield)heldGrip=nullptr;
- livearm::SetHold(p->Get3D(false),IsHeldKind(kind)&&(animSafe||wristOnly),heldShield,heldFlame?&*heldFlame:nullptr,wristOnly,heldGrip);
+ livearm::SetHold(p->Get3D(false),IsHeldKind(kind)&&(animSafe||(wristOnly&&heldGrip)),heldShield,heldFlame?&*heldFlame:nullptr,wristOnly,heldGrip);
  AdvanceAction(p,canChange,now);
  lastLanternKind=kind;
  if(modelChanged||pending.load()||needsRefresh.load())Apply();
@@ -743,7 +755,7 @@ void __stdcall Render(){
  SameLine();if(Button("HUD Events"))draft.hudMode=EventOnly;
  SameLine();if(Button("HUD Off"))draft.hudMode=Off;
  SameLine();if(Button("HUD While Lit"))draft.hudMode=WhileLit;
- const char* modes[]={"HUD always visible while worn","HUD on equip, refill, ON / OFF and below 30%","HUD hidden","HUD always visible while the lantern is lit"};
+ const char* modes[]={"HUD always visible while worn","HUD on equip, refill, ON / OFF and below 30%","HUD hidden","HUD while lit, with a slow fade after switching off"};
  TextUnformatted(modes[Normalize(draft).hudMode]);
  SliderInt("Event HUD duration (seconds)",&draft.hudSeconds,1,30);
  const bool xChanged=SliderInt("HUD horizontal position",&draft.hudX,0,100,"%d%%");
@@ -792,10 +804,13 @@ void __stdcall DrawHud(){
  Session view;HudTheme theme;float opacity=1.0f;const bool preview=menuOpen.load()&&previewHud.load();
  {
   std::scoped_lock g(lock);
-  if(!preview&&(menuOpen.load()||!ready.load()||!ShowHud(state.config,equipped,hudPlayable,Clock::now()<hudUntil,state.lit)))return;
+  if(!preview){
+   if(menuOpen.load()||!ready.load())return;
+   const auto now=Clock::now();
+   const auto left=[&](Clock::time_point end){return std::chrono::duration_cast<std::chrono::milliseconds>(end-now).count();};
+   opacity=FuelHudOpacity(state.config,equipped,hudPlayable,state.lit,left(hudUntil),left(hudOffUntil));
+  }
   view=state;theme=ResizeFuelGauge(HudThemeFor(view.config.hudStyle),view.config.hudLength,view.config.hudHeight);
-  if(!preview&&view.config.hudMode==EventOnly)opacity=EventOpacity(
-   std::chrono::duration_cast<std::chrono::milliseconds>(hudUntil-Clock::now()).count());
  }
  if(opacity<=0.0f)return;
  if(!preview&&SKSEMenuFramework::IsAnyBlockingWindowOpened())return;
@@ -899,7 +914,7 @@ void ResetTransient(){
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;
  nativeLight.Clear();nativeLightActive=false;
  std::scoped_lock g(lock);
- capture.Cancel();restore.reset();equipped=false;hudPlayable=false;hudUntil={};lastTick={};wasBurning=false;
+ capture.Cancel();restore.reset();equipped=false;hudPlayable=false;hudUntil={};hudOffUntil={};lastTick={};wasBurning=false;
 }
 void BeginSession(){
  {

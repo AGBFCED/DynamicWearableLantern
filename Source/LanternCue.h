@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include "State.h"
 
 namespace dwl {
 enum class ActionCue : std::uint8_t { None, Ignite, Snuff };
@@ -38,5 +39,18 @@ constexpr float EventOpacity(std::int64_t remainingMs){
  constexpr float fadeMs=680.0f;
  const float x=std::clamp(static_cast<float>(remainingMs)/fadeMs,0.0f,1.0f);
  return x*x*(3.0f-2.0f*x);
+}
+
+inline constexpr std::int64_t kManualHudOffFadeMs=1700;
+constexpr float ManualHudOffOpacity(std::int64_t remainingMs){
+ const float x=std::clamp(static_cast<float>(remainingMs)/kManualHudOffFadeMs,0.0f,1.0f);
+ return x*x*(3.0f-2.0f*x);
+}
+constexpr float FuelHudOpacity(Settings s,bool equipped,bool playable,bool lit,std::int64_t eventMs,std::int64_t offMs){
+ if(!equipped||!playable||s.hudMode==Off)return 0.f;
+ if(s.hudMode==Always)return 1.f;
+ if(s.hudMode==WhileLit)return lit?1.f:ManualHudOffOpacity(offMs);
+ if(s.hudMode!=EventOnly)return 0.f;
+ return !lit&&offMs>0?ManualHudOffOpacity(offMs):EventOpacity(eventMs);
 }
 }

@@ -24,6 +24,13 @@ constexpr std::optional<MotionVerb> EquipmentGesture(int was,int now,bool initia
 inline float Ease(float t){
  const float x=std::clamp(t,0.0f,1.0f);return x*x*(3.0f-2.0f*x);
 }
+inline float SmoothGesture(float t){
+ const float x=std::clamp(t,0.f,1.f);
+ return x*x*x*(10.f+x*(-15.f+6.f*x));
+}
+inline float SwitchEnvelope(float t){
+ return SmoothGesture(t/.28f)*SmoothGesture((1.f-t)/.34f);
+}
 inline float ArmEnvelope(float t){
  return Ease(t/.24f)*Ease((1.0f-t)/.31f);
 }

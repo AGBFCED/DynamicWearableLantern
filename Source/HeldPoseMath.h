@@ -60,17 +60,37 @@ struct Route{Reach bones{};float side{},front{};};
 inline Route FrontRoute(V shoulder,V left,V flame,float a,float b,float t,bool snuff){
  if(!(a>1.f&&b>1.f&&shoulder.x-left.x>a*.3f))return {};
  const float side=shoulder.x-a*.075f,front=std::max(shoulder.y,left.y)+a*.26f;
- const V approach{shoulder.x+a*.15f,front+a*.43f,shoulder.z-a*.65f};
- const V goal{flame.x+(snuff?std::sin(t*6.2831853f)*a*.12f:0.f),std::max(flame.y,front+a*.20f),flame.z};
- const float across=Ease((std::min(t,1.f-t)-.09f)/.26f);
- for(float fraction:{1.f,.84f,.68f,.52f,.36f,.20f,0.f}){
-  const auto reach=ReachGoal(shoulder,approach+(goal-approach)*(across*fraction),{.85f,1.f,-.35f},a,b);
+ // Go forward of the chest, cross to the lantern, then reverse the arc.
+ const V approach{shoulder.x+a*.18f,front+a*.46f,shoulder.z-a*.65f};
+ const float click=SmoothGesture((t-.34f)/.14f)*SmoothGesture((.69f-t)/.15f);
+ const V goal{flame.x+(snuff?-.065f:.045f)*click*a,
+    std::max(flame.y,front+a*.23f),flame.z+(snuff?.065f:.095f)*click*a};
+ const float across=SmoothGesture((t-.15f)/.34f)*SmoothGesture((.90f-t)/.33f);
+ const auto test=[&](float f){
+  const auto reach=ReachGoal(shoulder,approach+(goal-approach)*(across*f),{.85f,1.f,-.35f},a,b);
   const auto elbow=shoulder+reach.upper,wrist=elbow+reach.lower;
   if(Len(reach.upper)>1.f&&ClearTorso(shoulder,elbow,side,front)&&ClearTorso(elbow,wrist,side,front))
-   return {reach,side,front};
+   return reach;
+  return Reach{};
+ };
+ // Keep the safe contiguous part of the approach path. Refine a blocked
+ // boundary rather than jumping between coarse reach percentages.
+ auto best=test(0.f);
+ if(Len(best.upper)<1.f)return {};
+ for(unsigned i=1;i<=5;++i){
+  float hi=i*.2f,lo=(i-1)*.2f;
+  auto trial=test(hi);
+  if(Len(trial.upper)>1.f){best=trial;continue;}
+  for(unsigned j=0;j<7;++j){
+   const float mid=(lo+hi)*.5f;
+   trial=test(mid);
+   if(Len(trial.upper)>1.f){lo=mid;best=trial;}else hi=mid;
+  }
+  break;
  }
- return {};
+ return {best,side,front};
 }
+
 struct PinchFit{V point{};float gap{-1.f};};
 inline PinchFit FindPinch(V indexA,V indexB,V thumbA,V thumbB){
  const auto u=indexB-indexA,v=thumbB-thumbA,w=indexA-thumbA;
