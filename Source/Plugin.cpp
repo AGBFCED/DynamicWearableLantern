@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include "State.h"
+#include "Language.h"
 #include "HudTheme.h"
 #include "HudSkins.h"
 #include "LanternCue.h"
@@ -53,13 +54,13 @@ MountAttempt mountAttempt=MountAttempt::Fresh;
 Clock::time_point mountReviewAt{};
 const char* MountFeedbackText(){
  switch(mountFeedback.load()){
- case MountFeedback::Paused:return "Mount update: game paused. Resume Game or close the menu.";
- case MountFeedback::Unsafe:return "Mount update: waiting for a safe player state.";
- case MountFeedback::WaitingClone:return "Mount update: checking the worn lantern model.";
- case MountFeedback::Verified:return "Mount update: worn model reached the selected position.";
- case MountFeedback::Incompatible:return "Mount update: worn rig did not reach the selected position. Check for old mesh overrides.";
- case MountFeedback::Requested:return "Mount update: queued.";
- default:return "Mount update: preset saved for the next equip.";
+ case MountFeedback::Paused:return Localize("Mount update: game paused. Resume Game or close the menu.","\354\236\245\354\260\251 \354\234\204\354\271\230 \353\263\200\352\262\275: \354\235\274\354\213\234 \354\240\225\354\247\200 \354\244\221\354\236\205\353\213\210\353\213\244. \352\262\214\354\236\204\354\235\204 \354\236\254\352\260\234\355\225\230\352\261\260\353\202\230 \353\251\224\353\211\264\353\245\274 \353\213\253\354\234\274\354\204\270\354\232\224.");
+ case MountFeedback::Unsafe:return Localize("Mount update: waiting for a safe player state.","\354\236\245\354\260\251 \354\234\204\354\271\230 \353\263\200\352\262\275: \353\263\200\352\262\275\355\225\240 \354\210\230 \354\236\210\353\212\224 \354\203\201\355\203\234\353\245\274 \352\270\260\353\213\244\353\246\254\353\212\224 \354\244\221\354\236\205\353\213\210\353\213\244.");
+ case MountFeedback::WaitingClone:return Localize("Mount update: checking the worn lantern model.","\354\236\245\354\260\251 \354\234\204\354\271\230 \353\263\200\352\262\275: \354\236\245\354\260\251 \354\244\221\354\235\270 \353\236\234\355\204\264 \353\252\250\353\215\270\354\235\204 \355\231\225\354\235\270\355\225\230\353\212\224 \354\244\221\354\236\205\353\213\210\353\213\244.");
+ case MountFeedback::Verified:return Localize("Mount update: worn model reached the selected position.","\354\236\245\354\260\251 \354\234\204\354\271\230 \353\263\200\352\262\275: \353\236\234\355\204\264\354\235\204 \354\204\240\355\203\235\355\225\234 \354\234\204\354\271\230\353\241\234 \354\230\256\352\262\274\354\212\265\353\213\210\353\213\244.");
+ case MountFeedback::Incompatible:return Localize("Mount update: worn rig did not reach the selected position. Check for old mesh overrides.","\354\236\245\354\260\251 \354\234\204\354\271\230 \353\263\200\352\262\275 \354\213\244\355\214\250. \354\235\264\354\240\204 \353\251\224\354\213\234\352\260\200 \353\215\256\354\226\264\354\223\260\352\263\240 \354\236\210\353\212\224\354\247\200 \355\231\225\354\235\270\355\225\230\354\204\270\354\232\224.");
+ case MountFeedback::Requested:return Localize("Mount update: queued.","\354\236\245\354\260\251 \354\234\204\354\271\230 \353\263\200\352\262\275: \354\240\201\354\232\251 \353\214\200\352\270\260 \354\244\221\354\236\205\353\213\210\353\213\244.");
+ default:return Localize("Mount update: preset saved for the next equip.","\354\236\245\354\260\251 \354\234\204\354\271\230 \353\263\200\352\262\275: \353\213\244\354\235\214 \354\236\245\354\260\251\354\227\220 \354\240\201\354\232\251\355\225\240 \354\234\204\354\271\230\353\245\274 \354\240\200\354\236\245\355\226\210\354\212\265\353\213\210\353\213\244.");
  }
 }
 std::atomic_bool queued{false}, refillRequested{false}, actionPending{false}, equipmentDirty{false}, gearPending{false};
@@ -83,7 +84,7 @@ struct SaveData { std::uint32_t fuel; std::uint32_t lit; };
 static_assert(sizeof(SaveData)==8);
 std::optional<SaveData> restore;
 constexpr std::uint32_t kSerializationID=0x314C5744u, kFuelRecord=0x4C455546u;
-std::string status="Load a game first.";
+std::string status=Localize("Load a game first.","\353\250\274\354\240\200 \352\262\214\354\236\204\354\235\204 \353\266\210\353\237\254\354\230\244\354\204\270\354\232\224.");
 void Status(std::string s){std::scoped_lock g(lock);status=std::move(s);}
 Settings ReadSettings(){
  auto get=[](const wchar_t* k,int d){return static_cast<int>(GetPrivateProfileIntW(L"Runtime",k,GetPrivateProfileIntW(L"DWL",k,d,ini.c_str()),ini.c_str()));};
@@ -181,7 +182,7 @@ void Apply(bool force=false){
    if(!old||std::strcmp(old,path)!=0){model.SetModel(path);if(kind==worn)changed=true;}
   }
  }
- if(!anyForm){Status("DWL ESP / forms missing. Check mod installation.");needsRefresh=false;return;}
+ if(!anyForm){Status(Localize("DWL ESP / forms missing. Check mod installation.","DWL ESP \353\230\220\353\212\224 \353\240\210\354\275\224\353\223\234\353\245\274 \354\260\276\354\235\204 \354\210\230 \354\227\206\354\212\265\353\213\210\353\213\244. \353\252\250\353\223\234 \354\204\244\354\271\230 \354\203\201\355\203\234\353\245\274 \355\231\225\354\235\270\355\225\230\354\204\270\354\232\224."));needsRefresh=false;return;}
  const int pos=snapshot.config.position;
  if(worn<0||IsHeldKind(worn)){needsRefresh=false;mountAttemptKind=-1;mountFeedback=MountFeedback::Unworn;return;}
  if(changed||force||mountAttemptKind!=worn||mountAttemptPosition!=pos){
@@ -288,12 +289,12 @@ void PlayActionSound(RE::PlayerCharacter* actor,ActionCue cue){
 }
 Clock::time_point lastEmptyNotification{};
 void NotifyEmptyFuel(){
- Status("Lantern is empty. Refill it with Lantern Oil.");
+ Status(Localize("Lantern is empty. Refill it with Lantern Oil.","\353\236\234\355\204\264 \352\270\260\353\246\204\354\235\264 \354\227\206\354\212\265\353\213\210\353\213\244. \352\270\260\353\246\204\354\235\204 \353\263\264\354\266\251\355\225\230\354\204\270\354\232\224."));
  const auto now=Clock::now();
  if(lastEmptyNotification!=Clock::time_point{}&&now-lastEmptyNotification<std::chrono::milliseconds(700))return;
  lastEmptyNotification=now;
  // UTF-8 escaped independently of MSVC's source and execution code page.
- RE::DebugNotification("\xEA\xB8\xB0\xEB\xA6\x84\xEC\x9D\xB4\x20\xEB\xB6\x80\xEC\xA1\xB1\xED\x95\xA9\xEB\x8B\x88\xEB\x8B\xA4\x2E");
+ RE::DebugNotification(Localize("Not enough lantern oil.","\352\270\260\353\246\204\354\235\264 \353\266\200\354\241\261\355\225\251\353\213\210\353\213\244."));
 }
 void RequestAction(RE::PlayerCharacter* actor){
  if(action.active())return;
@@ -304,7 +305,7 @@ void RequestAction(RE::PlayerCharacter* actor){
  if(!lit&&empty){
   auto* data=RE::TESDataHandler::GetSingleton();
   auto* oil=data?data->LookupForm<RE::TESObjectMISC>(oilLocal,plugin):nullptr;
-  if(!oil){Status("Lantern Oil form missing.");return;}
+  if(!oil){Status(Localize("Lantern Oil form missing.","\353\236\234\355\204\264 \352\270\260\353\246\204 \353\240\210\354\275\224\353\223\234\353\245\274 \354\260\276\354\235\204 \354\210\230 \354\227\206\354\212\265\353\213\210\353\213\244."));return;}
   const auto inventory=actor->GetInventoryCounts([&](RE::TESBoundObject& item){return &item==oil;});
   const auto it=inventory.find(oil);
   if(it==inventory.end()||it->second<=0){NotifyEmptyFuel();return;}
@@ -318,9 +319,9 @@ void RequestAction(RE::PlayerCharacter* actor){
  }
 }
 bool Refill(RE::PlayerCharacter* p, bool relight){
- if(!ConsumeOil(p)){Status("No Lantern Oil in inventory.");return false;}
+ if(!ConsumeOil(p)){Status(Localize("No Lantern Oil in inventory.","\354\206\214\354\247\200\355\222\210\354\227\220 \353\236\234\355\204\264 \352\270\260\353\246\204\354\235\264 \354\227\206\354\212\265\353\213\210\353\213\244."));return false;}
  {std::scoped_lock g(lock);state.Refill();if(relight)state.lit=true;RevealHud(Clock::now());}
- Status("Refilled with 1 Lantern Oil.");
+ Status(Localize("Refilled with 1 Lantern Oil.","\353\236\234\355\204\264 \352\270\260\353\246\204 1\352\260\234\353\245\274 \354\202\254\354\232\251\355\225\264 \353\263\264\354\266\251\355\226\210\354\212\265\353\213\210\353\213\244."));
  return true;
 }
 bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
@@ -357,7 +358,7 @@ void SyncLight(RE::PlayerCharacter* actor,int kind){
  Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
  auto* clone=IsHeldKind(kind)?FindHeldClone(actor,Form<RE::TESObjectARMO>(PresentationArmor(kind)),
   Form<RE::TESObjectARMA>(PresentationAddon(kind))):nullptr;
- const auto socket=rigidStatus.load()==RigidHeldDisplay::Status::Active&&clone?rigidDisplay.LightSocket(clone):RigidHeldDisplay::VisualSocket{};
+ const auto socket=RigidHeldDisplay::InUse(rigidStatus.load())&&clone?rigidDisplay.LightSocket(clone):RigidHeldDisplay::VisualSocket{};
  nativeLightActive=nativeLight.Sync(actor,snapshot.lit&&kind>=0,snapshot.config.position,kind,
     ComputeLightSettings(snapshot.config,snapshot.fuel),clone,{socket.bone,socket.center});
 }
@@ -398,12 +399,12 @@ void UpdateEmbeddedFlame(RE::PlayerCharacter* actor,int kind,bool lit,Clock::tim
 }
 const char* EmbeddedFlameStatus(){
  switch(flameStatus.load()){
- case FlameStatus::Missing:return "DWL flame: 0.5.6 mesh not found on worn lantern.";
- case FlameStatus::OldMesh:return "DWL flame: older mesh is overriding this version.";
- case FlameStatus::Hidden:return "DWL flame: 0.5.6 mesh found, switched OFF.";
- case FlameStatus::Shown:return "DWL flame: 0.5.6 mesh found, switched ON.";
- case FlameStatus::Blocked:return "DWL flame: 0.5.6 mesh found, visibility blocked.";
- default:return "DWL flame: no lantern equipped.";
+ case FlameStatus::Missing:return Localize("DWL flame: 0.5.6 mesh not found on worn lantern.","DWL \353\266\210\352\275\203: \354\236\245\354\260\251\355\225\234 \353\236\234\355\204\264\354\227\220\354\204\234 \355\230\270\355\231\230 \353\251\224\354\213\234\353\245\274 \354\260\276\354\247\200 \353\252\273\355\226\210\354\212\265\353\213\210\353\213\244.");
+ case FlameStatus::OldMesh:return Localize("DWL flame: older mesh is overriding this version.","DWL \353\266\210\352\275\203: \354\235\264\354\240\204 \353\251\224\354\213\234\352\260\200 \354\235\264 \353\262\204\354\240\204\354\235\204 \353\215\256\354\226\264\354\223\260\352\263\240 \354\236\210\354\212\265\353\213\210\353\213\244.");
+ case FlameStatus::Hidden:return Localize("DWL flame: 0.5.6 mesh found, switched OFF.","DWL \353\266\210\352\275\203: \355\230\270\355\231\230 \353\251\224\354\213\234\353\245\274 \354\260\276\354\225\230\354\212\265\353\213\210\353\213\244. \354\206\214\353\223\261 \354\203\201\355\203\234\354\236\205\353\213\210\353\213\244.");
+ case FlameStatus::Shown:return Localize("DWL flame: 0.5.6 mesh found, switched ON.","DWL \353\266\210\352\275\203: \355\230\270\355\231\230 \353\251\224\354\213\234\353\245\274 \354\260\276\354\225\230\354\212\265\353\213\210\353\213\244. \354\240\220\353\223\261 \354\203\201\355\203\234\354\236\205\353\213\210\353\213\244.");
+ case FlameStatus::Blocked:return Localize("DWL flame: 0.5.6 mesh found, visibility blocked.","DWL \353\266\210\352\275\203: \355\230\270\355\231\230 \353\251\224\354\213\234\353\245\274 \354\260\276\354\225\230\354\247\200\353\247\214 \353\266\210\352\275\203\354\235\264 \355\221\234\354\213\234\353\220\230\354\247\200 \354\225\212\354\212\265\353\213\210\353\213\244.");
+ default:return Localize("DWL flame: no lantern equipped.","DWL \353\266\210\352\275\203: \354\236\245\354\260\251\355\225\234 \353\236\234\355\204\264\354\235\264 \354\227\206\354\212\265\353\213\210\353\213\244.");
  }
 }
 void PreviewMount(RE::PlayerCharacter* p,Clock::time_point now){
@@ -450,11 +451,11 @@ void TraceCamera(RE::PlayerCharacter* actor,int kind,Clock::time_point now){
     livearm::gripCalls=0;livearm::gripFits=0;livearm::traceGrip=true;
    }
   }
-  if(!cameraTrace)Status("Camera trace could not be opened.");
+  if(!cameraTrace)Status(Localize("Camera trace could not be opened.","\354\271\264\353\251\224\353\235\274 \354\247\204\353\213\250 \355\214\214\354\235\274\354\235\204 \354\227\264 \354\210\230 \354\227\206\354\212\265\353\213\210\353\213\244."));
  }
  if(!cameraTrace.is_open()||now<cameraTraceNext)return;
  if(now-cameraTraceStart>=std::chrono::seconds(12)){
-  cameraTrace.close();livearm::traceGrip=false;priorTracedClone=nullptr;Status("Camera trace saved: SKSE/DWL-camera.csv");return;
+  cameraTrace.close();livearm::traceGrip=false;priorTracedClone=nullptr;Status(Localize("Camera trace saved: SKSE/DWL-camera.csv","\354\271\264\353\251\224\353\235\274 \354\247\204\353\213\250 \354\240\200\354\236\245: SKSE/DWL-camera.csv"));return;
  }
  cameraTraceNext=now+std::chrono::milliseconds(120);
  auto* camera=RE::PlayerCamera::GetSingleton();
@@ -605,10 +606,10 @@ void Tick(){
   if((manual&&partial)||(empty&&autoRefill)){
    if(Refill(p,empty))empty=false;
   }
- } else if(!worn&&refillRequested.exchange(false))Status("Equip the DWL lantern first.");
+ } else if(!worn&&refillRequested.exchange(false))Status(Localize("Equip the DWL lantern first.","\353\250\274\354\240\200 DWL \353\236\234\355\204\264\354\235\204 \354\236\245\354\260\251\355\225\230\354\204\270\354\232\224."));
  if(empty){
   {std::scoped_lock g(lock);RevealHud(now);}
-  Status("Lantern out of fuel.");
+  Status(Localize("Lantern out of fuel.","\353\236\234\355\204\264 \352\270\260\353\246\204\354\235\264 \353\226\250\354\226\264\354\241\214\354\212\265\353\213\210\353\213\244."));
  }
  {std::scoped_lock g(lock);wasBurning=canChange&&state.lit;}
  if(empty&&action.action==ActionCue::Snuff)StopAction(true);
@@ -669,7 +670,7 @@ void Tick(){
 VOID CALLBACK Timer(PVOID,BOOLEAN){
  if(!ready.load())return;
  const auto pulse=timerPulse.fetch_add(1);
- const bool active=rigidStatus.load()==RigidHeldDisplay::Status::Active;
+ const bool active=RigidHeldDisplay::InUse(rigidStatus.load());
  const bool busy=actionPending.load()||livearm::Active()||equipmentDirty.load()||gearPending.load()||nativeLightActive.load();
  if(!active&&pulse%(busy?3u:15u)!=0)return;
  if(queued.exchange(true))return;
@@ -677,7 +678,7 @@ VOID CALLBACK Timer(PVOID,BOOLEAN){
  const auto token=generation.load();
  SKSE::GetTaskInterface()->AddTask([token,sample]{
   if(token==generation.load()&&ready.load()){
-   if(sample&&rigidStatus.load()==RigidHeldDisplay::Status::Active&&!menuOpen.load()&&!Paused()){
+   if(sample&&RigidHeldDisplay::InUse(rigidStatus.load())&&!menuOpen.load()&&!Paused()){
     auto* actor=RE::PlayerCharacter::GetSingleton();
     auto* camera=RE::PlayerCamera::GetSingleton();
     if(!actor||!camera||camera->IsInFirstPerson()||!rigidDisplay.Sample(actor->Get3D(false)))Tick();
@@ -694,8 +695,8 @@ void Queue(bool toggle=false,bool force=false){
    if(toggle){
      auto* p=RE::PlayerCharacter::GetSingleton();
      if(Paused()||menuOpen.load())return;
-     if(WornLantern(p)<0){Status("Equip a DWL lantern first.");return;}
-     if(!SafeRefresh(p)){Status("Cannot toggle during combat, swimming, riding or unloaded 3D in this test.");return;}
+     if(WornLantern(p)<0){Status(Localize("Equip a DWL lantern first.","\353\250\274\354\240\200 DWL \353\236\234\355\204\264\354\235\204 \354\236\245\354\260\251\355\225\230\354\204\270\354\232\224."));return;}
+     if(!SafeRefresh(p)){Status(Localize("Cannot toggle during combat, swimming, riding or unloaded 3D in this test.","\354\240\204\355\210\254\302\267\354\210\230\354\230\201\302\267\354\212\271\353\247\210 \354\244\221\354\235\264\352\261\260\353\202\230 \354\272\220\353\246\255\355\204\260 \353\252\250\353\215\270\354\235\204 \353\266\210\353\237\254\354\230\244\354\247\200 \353\252\273\355\225\234 \354\203\201\355\203\234\354\227\220\354\204\234\353\212\224 \354\274\234\352\261\260\353\202\230 \353\201\214 \354\210\230 \354\227\206\354\212\265\353\213\210\353\213\244."));return;}
      RequestAction(p);
      return;
    }
@@ -755,81 +756,81 @@ void __stdcall Render(){
  Session active;std::string info;bool armed,writeFailed;
  {std::scoped_lock g(lock);active=state;info=status;armed=capture.armed;writeFailed=settingsWriteFailed;}
  Settings draft=active.config;
- TextUnformatted("Seven wearable lanterns / three mount presets / shared fuel tank");
- if(Button("Back Right"))draft.position=0;
- SameLine();if(Button("Front Right"))draft.position=1;
- SameLine();if(Button("Front Left"))draft.position=2;
- const char* positions[]={"Back Right","Front Right","Front Left"};
+ TextUnformatted(Localize("Seven wearable lanterns / three mount presets / shared fuel tank","\353\236\234\355\204\264 7\354\242\205 / \354\236\245\354\260\251 \354\234\204\354\271\230 3\352\263\263 / \354\227\260\353\243\214 \352\263\265\354\234\240"));
+ if(Button(Localize("Back Right###dwl_control_1","\353\222\244 \354\230\244\353\245\270\354\252\275###dwl_control_1")))draft.position=0;
+ SameLine();if(Button(Localize("Front Right###dwl_control_2","\354\225\236 \354\230\244\353\245\270\354\252\275###dwl_control_2")))draft.position=1;
+ SameLine();if(Button(Localize("Front Left###dwl_control_3","\354\225\236 \354\231\274\354\252\275###dwl_control_3")))draft.position=2;
+ const char* positions[]={Localize("Back Right","\353\222\244 \354\230\244\353\245\270\354\252\275"),Localize("Front Right","\354\225\236 \354\230\244\353\245\270\354\252\275"),Localize("Front Left","\354\225\236 \354\231\274\354\252\275")};
  TextUnformatted(positions[Normalize(draft).position]);
- const auto keyText=std::string("Current toggle key: ")+KeyLabel(active.config.hotkey);
+ const auto keyText=std::string(Localize("Current toggle key: ","\355\230\204\354\236\254 \354\240\220\353\223\261\302\267\354\206\214\353\223\261 \355\202\244: "))+KeyLabel(active.config.hotkey);
  TextUnformatted(keyText.c_str());
- if((frameworkInput.load()||sinkReady.load())&&menuOpen.load()&&Button(armed?"Restart key capture":"Rebind toggle key")){
+ if((frameworkInput.load()||sinkReady.load())&&menuOpen.load()&&Button(armed?Localize("Restart key capture###dwl_key_capture","\355\202\244 \354\236\205\353\240\245 \353\213\244\354\213\234 \353\260\233\352\270\260###dwl_key_capture"):Localize("Rebind toggle key###dwl_key_capture","\354\240\220\353\223\261\302\267\354\206\214\353\223\261 \355\202\244 \353\263\200\352\262\275###dwl_key_capture"))){
   std::scoped_lock g(lock);capture.Begin();
  }
  if(armed){
-  TextUnformatted("Press the new key. Escape cancels. Do not use the framework menu key.");
-  if(Button("Cancel capture")){std::scoped_lock g(lock);capture.Cancel();}
+  TextUnformatted(Localize("Press the new key. Escape cancels. Do not use the framework menu key.","\354\203\210 \355\202\244\353\245\274 \353\210\204\353\245\264\354\204\270\354\232\224. Esc\353\241\234 \354\267\250\354\206\214\355\225\240 \354\210\230 \354\236\210\354\212\265\353\213\210\353\213\244. \355\224\204\353\240\210\354\236\204\354\233\214\355\201\254 \353\251\224\353\211\264 \355\202\244\353\212\224 \354\247\200\354\240\225\355\225\230\354\247\200 \353\247\210\354\204\270\354\232\224."));
+  if(Button(Localize("Cancel capture###dwl_control_4","\355\202\244 \354\247\200\354\240\225 \354\267\250\354\206\214###dwl_control_4"))){std::scoped_lock g(lock);capture.Cancel();}
  }
  // Number input remains available even if an older SMF intercepts keyboard capture.
  int keyCode=draft.hotkey;
- if(InputInt("Toggle key (DX code / fallback)",&keyCode,0,0,ImGuiInputTextFlags_EnterReturnsTrue)&&keyCode>=2&&keyCode<=255)draft.hotkey=keyCode;
- SliderInt("Burn time per oil (minutes)",&draft.burnMinutes,1,180);
- Checkbox("Automatically refill when empty",&draft.autoRefill);
- SliderInt("Light range",&draft.lightRadius,100,700);
- SliderInt("Light brightness",&draft.lightBrightness,25,250,"%d%%");
- TextUnformatted("Brightness fades automatically below 30% fuel.");
- if(Button("HUD Always"))draft.hudMode=Always;
- SameLine();if(Button("HUD Events"))draft.hudMode=EventOnly;
- SameLine();if(Button("HUD Off"))draft.hudMode=Off;
- SameLine();if(Button("HUD While Lit"))draft.hudMode=WhileLit;
- const char* modes[]={"HUD always visible while worn","HUD on equip, refill, ON / OFF and below 30%","HUD hidden","HUD while lit, with a slow fade after switching off"};
+ if(InputInt(Localize("Toggle key (DX code / fallback)###dwl_control_5","\354\240\220\353\223\261\302\267\354\206\214\353\223\261 \355\202\244 (\353\214\200\354\262\264 DX \354\275\224\353\223\234)###dwl_control_5"),&keyCode,0,0,ImGuiInputTextFlags_EnterReturnsTrue)&&keyCode>=2&&keyCode<=255)draft.hotkey=keyCode;
+ SliderInt(Localize("Burn time per oil (minutes)###dwl_control_6","\352\270\260\353\246\204 1\352\260\234 \354\202\254\354\232\251 \354\213\234\352\260\204 (\353\266\204)###dwl_control_6"),&draft.burnMinutes,1,180);
+ Checkbox(Localize("Automatically refill when empty###dwl_control_7","\352\270\260\353\246\204\354\235\264 \353\226\250\354\226\264\354\247\200\353\251\264 \354\236\220\353\217\231 \353\263\264\354\266\251###dwl_control_7"),&draft.autoRefill);
+ SliderInt(Localize("Light range###dwl_control_8","\352\264\221\354\233\220 \353\262\224\354\234\204###dwl_control_8"),&draft.lightRadius,100,700);
+ SliderInt(Localize("Light brightness###dwl_control_9","\352\264\221\354\233\220 \353\260\235\352\270\260###dwl_control_9"),&draft.lightBrightness,25,250,"%d%%");
+ TextUnformatted(Localize("Brightness fades automatically below 30% fuel.","\353\202\250\354\235\200 \352\270\260\353\246\204\354\235\264 30% \353\257\270\353\247\214\354\235\264\353\251\264 \353\266\210\353\271\233\354\235\264 \354\236\220\353\217\231\354\234\274\353\241\234 \354\225\275\355\225\264\354\247\221\353\213\210\353\213\244."));
+ if(Button(Localize("HUD Always###dwl_control_10","HUD \355\225\255\354\203\201 \355\221\234\354\213\234###dwl_control_10")))draft.hudMode=Always;
+ SameLine();if(Button(Localize("HUD Events###dwl_control_11","HUD \354\235\264\353\262\244\355\212\270 \355\221\234\354\213\234###dwl_control_11")))draft.hudMode=EventOnly;
+ SameLine();if(Button(Localize("HUD Off###dwl_control_12","HUD \354\210\250\352\271\200###dwl_control_12")))draft.hudMode=Off;
+ SameLine();if(Button(Localize("HUD While Lit###dwl_control_13","HUD \354\240\220\353\223\261 \354\244\221 \355\221\234\354\213\234###dwl_control_13")))draft.hudMode=WhileLit;
+ const char* modes[]={Localize("HUD always visible while worn","\353\236\234\355\204\264\354\235\204 \354\236\245\354\260\251\355\225\230\353\251\264 HUD\353\245\274 \355\225\255\354\203\201 \355\221\234\354\213\234\355\225\251\353\213\210\353\213\244."),Localize("HUD on equip, refill, ON / OFF and below 30%","\354\236\245\354\260\251\302\267\353\263\264\354\266\251\302\267\354\240\220\353\223\261\302\267\354\206\214\353\223\261, \353\230\220\353\212\224 \352\270\260\353\246\204\354\235\264 30% \353\257\270\353\247\214\354\234\274\353\241\234 \353\226\250\354\226\264\354\247\210 \353\225\214 HUD\353\245\274 \355\221\234\354\213\234\355\225\251\353\213\210\353\213\244."),Localize("HUD hidden","HUD\353\245\274 \354\210\250\352\271\201\353\213\210\353\213\244."),Localize("HUD while lit, with a slow fade after switching off","\354\240\220\353\223\261 \354\244\221\354\227\220 HUD\353\245\274 \355\221\234\354\213\234\355\225\230\352\263\240 \354\206\214\353\223\261\355\225\230\353\251\264 \354\204\234\354\204\234\355\236\210 \354\210\250\352\271\201\353\213\210\353\213\244.")};
  TextUnformatted(modes[Normalize(draft).hudMode]);
- SliderInt("HUD Events / OFF fade time (seconds)",&draft.hudSeconds,1,30);
- TextUnformatted("Switching off: fully visible to invisible over this many seconds (Events / While Lit).");
- TextUnformatted("Other events: total display time, including their usual short fade.");
- const bool xChanged=SliderInt("HUD horizontal position",&draft.hudX,0,100,"%d%%");
- const bool yChanged=SliderInt("HUD vertical position",&draft.hudY,0,100,"%d%%");
+ SliderInt(Localize("HUD Events / OFF fade time (seconds)###dwl_control_14","HUD \354\235\264\353\262\244\355\212\270 \355\221\234\354\213\234 / \354\206\214\353\223\261 \355\216\230\354\235\264\353\223\234 \354\213\234\352\260\204 (\354\264\210)###dwl_control_14"),&draft.hudSeconds,1,30);
+ TextUnformatted(Localize("Switching off: fully visible to invisible over this many seconds (Events / While Lit).","\354\247\201\354\240\221 \354\206\214\353\223\261\355\225\230\353\251\264 \354\204\244\354\240\225\355\225\234 \354\213\234\352\260\204 \353\217\231\354\225\210 HUD\352\260\200 \354\204\234\354\204\234\355\236\210 \354\202\254\353\235\274\354\247\221\353\213\210\353\213\244 (\354\235\264\353\262\244\355\212\270 / \354\240\220\353\223\261 \354\244\221)."));
+ TextUnformatted(Localize("Other events: total display time, including their usual short fade.","\352\267\270 \354\231\270 \354\235\264\353\262\244\355\212\270\354\227\220\353\212\224 \353\201\235\354\235\230 \354\247\247\354\235\200 \355\216\230\354\235\264\353\223\234\353\245\274 \355\217\254\355\225\250\355\225\234 \354\240\204\354\262\264 \355\221\234\354\213\234 \354\213\234\352\260\204\354\236\205\353\213\210\353\213\244."));
+ const bool xChanged=SliderInt(Localize("HUD horizontal position###dwl_control_15","HUD \352\260\200\353\241\234 \354\234\204\354\271\230###dwl_control_15"),&draft.hudX,0,100,"%d%%");
+ const bool yChanged=SliderInt(Localize("HUD vertical position###dwl_control_16","HUD \354\204\270\353\241\234 \354\234\204\354\271\230###dwl_control_16"),&draft.hudY,0,100,"%d%%");
  bool preview=previewHud.load();
- if(Checkbox("Preview HUD position",&preview))previewHud=preview;
+ if(Checkbox(Localize("Preview HUD position###dwl_control_17","HUD \354\234\204\354\271\230 \353\257\270\353\246\254\353\263\264\352\270\260###dwl_control_17"),&preview))previewHud=preview;
  if(xChanged||yChanged)previewHud=true;
- if(Button("HUD style: Vanilla")){draft.hudStyle=VanillaHud;previewHud=true;}
- SameLine();if(Button("Nordic##hudstyle")){draft.hudStyle=NordicHud;previewHud=true;}
- const char* skins[]={"Now using: Vanilla","Now using: Nordic"};
+ if(Button(Localize("HUD style: Vanilla###dwl_control_18","HUD \354\212\244\355\203\200\354\235\274: \353\260\224\353\213\220\353\235\274###dwl_control_18"))){draft.hudStyle=VanillaHud;previewHud=true;}
+ SameLine();if(Button(Localize("Nordic###dwl_control_19","\353\205\270\353\245\264\353\224\225###dwl_control_19"))){draft.hudStyle=NordicHud;previewHud=true;}
+ const char* skins[]={Localize("Now using: Vanilla","\355\230\204\354\236\254 \354\212\244\355\203\200\354\235\274: \353\260\224\353\213\220\353\235\274"),Localize("Now using: Nordic","\355\230\204\354\236\254 \354\212\244\355\203\200\354\235\274: \353\205\270\353\245\264\353\224\225")};
  TextUnformatted(skins[Normalize(draft).hudStyle]);
- const bool sizeChanged=SliderInt("HUD size",&draft.hudScale,25,200,"%d%%");
- const bool lengthChanged=SliderInt("HUD gauge length",&draft.hudLength,30,250,"%d%%");
- const bool heightChanged=SliderInt("HUD gauge height",&draft.hudHeight,25,300,"%d%%");
- if(Button("Reset gauge dimensions")){draft.hudLength=100;draft.hudHeight=100;previewHud=true;}
- const bool textChanged=Checkbox("Show HUD text (title / ON / OFF)",&draft.hudLabel);
- const bool valueChanged=Checkbox("Show fuel percentage",&draft.hudPercent);
+ const bool sizeChanged=SliderInt(Localize("HUD size###dwl_control_20","HUD \355\201\254\352\270\260###dwl_control_20"),&draft.hudScale,25,200,"%d%%");
+ const bool lengthChanged=SliderInt(Localize("HUD gauge length###dwl_control_21","HUD \352\262\214\354\235\264\354\247\200 \352\270\270\354\235\264###dwl_control_21"),&draft.hudLength,30,250,"%d%%");
+ const bool heightChanged=SliderInt(Localize("HUD gauge height###dwl_control_22","HUD \352\262\214\354\235\264\354\247\200 \353\206\222\354\235\264###dwl_control_22"),&draft.hudHeight,25,300,"%d%%");
+ if(Button(Localize("Reset gauge dimensions###dwl_control_23","\352\262\214\354\235\264\354\247\200 \355\201\254\352\270\260 \354\264\210\352\270\260\355\231\224###dwl_control_23"))){draft.hudLength=100;draft.hudHeight=100;previewHud=true;}
+ const bool textChanged=Checkbox(Localize("Show HUD text (title / ON / OFF)###dwl_control_24","HUD \352\270\200\354\236\220 \355\221\234\354\213\234 (\354\235\264\353\246\204 / \354\240\220\353\223\261\302\267\354\206\214\353\223\261)###dwl_control_24"),&draft.hudLabel);
+ const bool valueChanged=Checkbox(Localize("Show fuel percentage###dwl_control_25","\353\202\250\354\235\200 \352\270\260\353\246\204\353\237\211 % \355\221\234\354\213\234###dwl_control_25"),&draft.hudPercent);
  if(sizeChanged||lengthChanged||heightChanged||textChanged||valueChanged)previewHud=true;
- Checkbox("Independent 3P hand lantern body",&draft.rigidHeldBody);
- const char* bodyStates[]={"Original equipment renderer","Waiting for verified held rig","Independent hand lantern renderer active","Original renderer fallback"};
+ Checkbox(Localize("Independent 3P hand lantern body###dwl_control_26","3\354\235\270\354\271\255 \354\206\220 \353\236\234\355\204\264 \353\263\270\354\262\264 \353\263\204\353\217\204 \355\221\234\354\213\234###dwl_control_26"),&draft.rigidHeldBody);
+ const char* bodyStates[]={Localize("Original equipment renderer","\352\270\260\353\263\270 \354\236\245\353\271\204 \355\221\234\354\213\234 \353\260\251\354\213\235"),Localize("Waiting for verified held rig","\354\206\220 \353\236\234\355\204\264 \353\252\250\353\215\270 \355\231\225\354\235\270 \354\244\221"),Localize("Independent hand lantern renderer: compatibility mode","\354\206\220 \353\236\234\355\204\264 \353\263\204\353\217\204 \355\221\234\354\213\234: \355\230\270\355\231\230 \353\252\250\353\223\234"),Localize("Original renderer fallback","\352\270\260\353\263\270 \355\221\234\354\213\234 \353\260\251\354\213\235\354\234\274\353\241\234 \354\240\204\355\231\230"),Localize("Independent hand lantern renderer: live HDT-SMP","\354\206\220 \353\236\234\355\204\264 \353\263\204\353\217\204 \355\221\234\354\213\234: \354\213\244\354\213\234\352\260\204 HDT-SMP")};
  TextUnformatted(bodyStates[static_cast<unsigned>(rigidStatus.load())]);
- if(Button("Record 12s camera trace")){cameraTraceRequested=true;Status("Close menu and zoom now. Trace: SKSE/DWL-camera.csv");}
- if(Button("Refill with one Lantern Oil")){refillRequested=true;Status("Close the menu to refill.");}
- if(Button("Restore defaults"))draft=Settings{};
+ if(Button(Localize("Record 12s camera trace###dwl_control_27","12\354\264\210 \354\271\264\353\251\224\353\235\274 \354\247\204\353\213\250 \352\270\260\353\241\235###dwl_control_27"))){cameraTraceRequested=true;Status(Localize("Close menu and zoom now. Trace: SKSE/DWL-camera.csv","\353\251\224\353\211\264\353\245\274 \353\213\253\352\263\240 \354\213\234\354\240\220\354\235\204 \355\231\225\353\214\200\355\225\230\352\261\260\353\202\230 \354\266\225\354\206\214\355\225\230\354\204\270\354\232\224. \352\270\260\353\241\235: SKSE/DWL-camera.csv"));}
+ if(Button(Localize("Refill with one Lantern Oil###dwl_control_28","\353\236\234\355\204\264 \352\270\260\353\246\204 1\352\260\234\353\241\234 \353\263\264\354\266\251###dwl_control_28"))){refillRequested=true;Status(Localize("Close the menu to refill.","\353\251\224\353\211\264\353\245\274 \353\213\253\354\234\274\353\251\264 \352\270\260\353\246\204\354\235\204 \353\263\264\354\266\251\355\225\251\353\213\210\353\213\244."));}
+ if(Button(Localize("Restore defaults###dwl_control_29","\352\270\260\353\263\270\352\260\222\354\234\274\353\241\234 \353\220\230\353\217\214\353\246\254\352\270\260###dwl_control_29")))draft=Settings{};
  if(draft!=active.config)ChangeConfig(draft);
  FlushSettings();
- if(writeFailed)TextUnformatted("INI write failed; settings still apply to this game session.");
- else TextUnformatted("Changes save automatically. Position previews live when safe.");
+ if(writeFailed)TextUnformatted(Localize("INI write failed; settings still apply to this game session.","INI \355\214\214\354\235\274\354\227\220 \354\240\200\354\236\245\355\225\230\354\247\200 \353\252\273\355\226\210\354\212\265\353\213\210\353\213\244. \354\247\200\352\270\210 \354\213\244\355\226\211 \354\244\221\354\235\270 \352\262\214\354\236\204\354\227\220\353\212\224 \354\204\244\354\240\225\354\235\264 \354\240\201\354\232\251\353\220\251\353\213\210\353\213\244."));
+ else TextUnformatted(Localize("Changes save automatically. Position previews live when safe.","\353\263\200\352\262\275 \354\202\254\355\225\255\354\235\200 \354\236\220\353\217\231 \354\240\200\354\236\245\355\225\251\353\213\210\353\213\244. \353\263\200\352\262\275 \352\260\200\353\212\245\355\225\234 \354\203\201\355\203\234\354\227\220\354\204\234\353\212\224 \354\236\245\354\260\251 \354\234\204\354\271\230\353\245\274 \353\260\224\353\241\234 \353\257\270\353\246\254 \353\263\274 \354\210\230 \354\236\210\354\226\264\354\232\224."));
  TextUnformatted(MountFeedbackText());
  Separator();
- TextUnformatted(active.lit?"Requested state: ON":"Requested state: OFF");
+ TextUnformatted(active.lit?Localize("Requested state: ON","\354\232\224\354\262\255 \354\203\201\355\203\234: \354\240\220\353\223\261"):Localize("Requested state: OFF","\354\232\224\354\262\255 \354\203\201\355\203\234: \354\206\214\353\223\261"));
  TextUnformatted(info.c_str());
  char meter[16];std::snprintf(meter,sizeof(meter),"%u%%",FuelPercent(active.fuel,active.config));
  ProgressBar(static_cast<float>(active.fuel)/Capacity(active.config),ImVec2(180,0),meter);
- TextUnformatted("Buy Lantern Oil at general-goods stores or craft it at a forge.");
+ TextUnformatted(Localize("Buy Lantern Oil at general-goods stores or craft it at a forge.","\353\236\234\355\204\264 \352\270\260\353\246\204\354\235\200 \354\236\241\355\231\224\354\240\220\354\227\220\354\204\234 \354\202\254\352\261\260\353\202\230 \353\214\200\354\236\245\352\260\204\354\227\220\354\204\234 \353\247\214\353\223\244 \354\210\230 \354\236\210\354\212\265\353\213\210\353\213\244."));
  if(Form<RE::TESObjectARMO>(kHeldArmorLocal))
-  TextUnformatted("Experimental: craft a hand lantern at a forge. Uses the left shield slot and the same fuel.");
- const auto merchantInfo=std::string("General merchant stock bases linked: ")+std::to_string(stockedVendorBases.load());
+  TextUnformatted(Localize("Buy or forge either lantern type. The hand lantern uses the left shield slot and shares fuel.","\353\221\220 \354\242\205\353\245\230 \353\252\250\353\221\220 \354\236\241\355\231\224\354\240\220\354\227\220\354\204\234 \354\202\254\352\261\260\353\202\230 \353\214\200\354\236\245\352\260\204\354\227\220\354\204\234 \353\247\214\353\223\244 \354\210\230 \354\236\210\354\212\265\353\213\210\353\213\244. \354\206\220 \353\236\234\355\204\264\354\235\200 \354\231\274\354\206\220 \353\260\251\355\214\250 \354\212\254\353\241\257\354\235\204 \354\223\260\353\251\260 \352\270\260\353\246\204\354\235\200 \352\263\265\354\234\240\355\225\251\353\213\210\353\213\244."));
+ const auto merchantInfo=std::string(Localize("General merchant stock bases linked: ","\353\236\234\355\204\264 \354\236\254\352\263\240\352\260\200 \354\227\260\352\262\260\353\220\234 \354\236\241\355\231\224\354\203\201\354\235\270 \354\210\230: "))+std::to_string(stockedVendorBases.load());
  TextUnformatted(merchantInfo.c_str());
- TextUnformatted(livearm::installed?"One-arm motion: third-person idle, walk and run.":"One-arm motion unavailable: sound and light still work.");
- TextUnformatted(nativeLightActive.load() ? "DWL native light: registered" : "DWL native light: idle");
+ TextUnformatted(livearm::installed?Localize("One-arm motion: third-person idle, walk and run.","\355\225\234 \355\214\224 \353\252\250\354\205\230: 3\354\235\270\354\271\255 \353\214\200\352\270\260\302\267\352\261\267\352\270\260\302\267\353\213\254\353\246\254\352\270\260\354\227\220 \354\240\201\354\232\251\353\220\251\353\213\210\353\213\244."):Localize("One-arm motion unavailable: sound and light still work.","\355\225\234 \355\214\224 \353\252\250\354\205\230\354\235\204 \354\223\270 \354\210\230 \354\227\206\354\212\265\353\213\210\353\213\244. \354\206\214\353\246\254\354\231\200 \353\266\210\353\271\233\354\235\200 \354\236\221\353\217\231\355\225\251\353\213\210\353\213\244."));
+ TextUnformatted(nativeLightActive.load() ? Localize("DWL native light: registered","DWL \352\264\221\354\233\220: \355\231\234\354\204\261") : Localize("DWL native light: idle","DWL \352\264\221\354\233\220: \353\271\204\355\231\234\354\204\261"));
  TextUnformatted(EmbeddedFlameStatus());
  TextUnformatted(GetModuleHandleW(L"hdtSMP64.dll") ?
-  "HDT-SMP DLL loaded. DWL meshes have a ring-pivot rig." :
-  "HDT-SMP DLL not loaded. Install the Skyrim SE 1.5.97 build for swing.");
+  Localize("HDT-SMP DLL loaded. DWL meshes have a ring-pivot rig.","HDT-SMP DLL\354\235\204 \353\266\210\353\237\254\354\231\224\354\212\265\353\213\210\353\213\244.") :
+  Localize("HDT-SMP DLL not loaded. Install the Skyrim SE 1.5.97 build for swing.","HDT-SMP DLL\354\235\204 \353\266\210\353\237\254\354\230\244\354\247\200 \353\252\273\355\226\210\354\212\265\353\213\210\353\213\244. \355\235\224\353\223\244\353\246\274\354\235\204 \354\223\260\353\240\244\353\251\264 Skyrim SE 1.5.97\354\232\251 \353\271\214\353\223\234\353\245\274 \354\204\244\354\271\230\355\225\230\354\204\270\354\232\224."));
 }
 void __stdcall DrawHud(){
  using namespace ImGuiMCP;
@@ -843,6 +844,7 @@ void __stdcall DrawHud(){
    opacity=FuelHudOpacity(state.config,equipped,hudPlayable,state.lit,left(hudUntil),left(hudOffUntil),hudOffDurationMs);
   }
   view=state;theme=ResizeFuelGauge(HudThemeFor(view.config.hudStyle),view.config.hudLength,view.config.hudHeight);
+  theme.title=Localize("Lantern","\353\236\234\355\204\264");theme.on=Localize("ON","\354\240\220\353\223\261");theme.off=Localize("OFF","\354\206\214\353\223\261");
  }
  if(opacity<=0.0f)return;
  if(!preview&&SKSEMenuFramework::IsAnyBlockingWindowOpened())return;
@@ -924,7 +926,7 @@ void __stdcall DrawHud(){
 
 void RegisterMenu(){
  if(!SKSEMenuFramework::IsInstalled()||!GetMenuFrameworkModule())return;
- if(!GetMenuFrameworkFunction<SKSEMenuFramework::Model::RegisterEventFuction>("RegisterEventPriority")||!GetMenuFrameworkFunction<SKSEMenuFramework::Model::AddSectionItemFunction>("AddSectionItem")){Status("Unsupported Menu Framework API.");return;}
+ if(!GetMenuFrameworkFunction<SKSEMenuFramework::Model::RegisterEventFuction>("RegisterEventPriority")||!GetMenuFrameworkFunction<SKSEMenuFramework::Model::AddSectionItemFunction>("AddSectionItem")){Status(Localize("Unsupported Menu Framework API.","\354\247\200\354\233\220\353\220\230\354\247\200 \354\225\212\353\212\224 \353\251\224\353\211\264 \355\224\204\353\240\210\354\236\204\354\233\214\355\201\254 API\354\236\205\353\213\210\353\213\244."));return;}
  static auto* listener=SKSEMenuFramework::AddEvent(OnMenu,0.0f);(void)listener;
  // The upstream exported name intentionally spells Input as Inpout.
  if(GetMenuFrameworkFunction<SKSEMenuFramework::Model::RegisterInputEventFuction>("RegisterInpoutEvent")){
@@ -936,7 +938,7 @@ void RegisterMenu(){
     GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddRectFilled")&&GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddText_Vec2")){
   static auto* hud=SKSEMenuFramework::AddHudElement(DrawHud);(void)hud;
  }
- SKSEMenuFramework::SetSection("Dynamic Wearable Lantern");SKSEMenuFramework::AddSectionItem("Lantern settings",Render);
+ SKSEMenuFramework::SetSection("Dynamic Wearable Lantern");SKSEMenuFramework::AddSectionItem(Localize("Lantern settings","\353\236\234\355\204\264 \354\204\244\354\240\225"),Render);
 }
 void ResetTransient(){
  cameraTrace.close();cameraTraceRequested=false;livearm::traceGrip=false;priorTracedClone=nullptr;
@@ -996,6 +998,9 @@ void Message(SKSE::MessagingInterface::Message* m){if(!m)return;switch(m->type){
 SKSEPluginLoad(const SKSE::LoadInterface* skse){
  if(skse->RuntimeVersion()!=REL::Version{1,5,97,0})return false;
  SKSE::Init(skse);ini=std::filesystem::absolute(L"Data/SKSE/Plugins/DWL.ini").wstring();
+ const auto languageIni=std::filesystem::path(ini).parent_path()/L"DWL_Language.ini";
+ koreanUi=GetPrivateProfileIntW(L"DWL",L"Korean",0,languageIni.c_str())==1;
+ status=Localize("Load a game first.","\353\250\274\354\240\200 \352\262\214\354\236\204\354\235\204 \353\266\210\353\237\254\354\230\244\354\204\270\354\232\224.");
  {std::scoped_lock g(lock);state.Load(ReadSettings());}
  auto* m=SKSE::GetMessagingInterface();
  auto* serialization=SKSE::GetSerializationInterface();

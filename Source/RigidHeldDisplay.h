@@ -14,6 +14,9 @@
 namespace dwl {
 class RigidHeldDisplay {
  using Clock=std::chrono::steady_clock;
+ struct BoundSkin{RE::NiPointer<RE::NiSkinInstance> skin,source;RE::NiPointer<RE::NiAVObject> root;};
+ std::vector<BoundSkin> boundSkins;
+ bool physics=false;
  struct SavedVisual{RE::NiPointer<RE::NiAVObject> object;bool wasCulled,flame;};
  std::array<RE::NiPointer<RE::NiNode>,2> visuals{};
  std::array<RE::NiPointer<RE::NiNode>,2> parents{},sockets{};
@@ -44,8 +47,8 @@ class RigidHeldDisplay {
   }
   return true;
  }
- static RE::NiPointer<RE::NiNode> Asset(int family,unsigned part){
-  auto path=std::string("DWL\\Held\\")+familyNames[family]+(part?"\\Display_Swing.nif":"\\Display_Anchor.nif");
+ static RE::NiPointer<RE::NiNode> Asset(int family,unsigned part,RE::NiPointer<RE::NiNode>* cached=nullptr){
+  auto path=std::string("DWL\\Held\\")+familyNames[family]+(part==2?"\\Display_Physics.nif":part?"\\Display_Swing.nif":"\\Display_Anchor.nif");
   RE::NiPointer<RE::NiNode> model;
 #ifdef DWL_RIGID_HOST_TEST
   if(!DWLMockDemand(path.c_str(),model)||!model)return {};
@@ -66,6 +69,7 @@ class RigidHeldDisplay {
   model->CreateDeepCopy(copy);
   auto* n=copy?copy->AsNode():nullptr;
   if(!n||n==model.get()||n->parent)return {};
+  if(cached)*cached=model;
   return RE::NiPointer<RE::NiNode>{n};
  }
  static bool Validate(RE::NiNode* proxy,RE::NiAVObject* armor,RE::NiNode* bone,bool swing,
@@ -89,6 +93,59 @@ class RigidHeldDisplay {
    if(++matched>32)return false;
   }
   return matched>(swing?1u:0u)&&(!swing||foundFlame);
+ }
+ static RE::NiSkinInstance* Skin(RE::NiAVObject* object){
+  auto* geometry=object?object->AsGeometry():nullptr;
+  return geometry?geometry->GetGeometryRuntimeData().skinInstance.get():nullptr;
+ }
+ static bool BindPhysics(RE::NiNode* preview,RE::NiNode* model,RE::NiAVObject* originalArmor,
+  RE::NiAVObject* playerRoot,RE::NiNode* swing,RE::NiAVObject*& flame,
+  std::vector<SavedVisual>& originals,std::vector<BoundSkin>& skins){
+  if(!preview||!model||preview->GetAppCulled())return false;
+  unsigned bodies=0;
+  const auto inspect=[&](auto&& visit,RE::NiAVObject* obj,unsigned depth)->bool{
+   if(!obj)return true;
+   if(depth>16)return false;
+   if(auto* node=obj->AsNode()){
+    for(const auto& child:node->GetChildren())if(!visit(visit,child.get(),depth+1))return false;
+    return true;
+   }
+   auto* proxy=Skin(obj);
+   const char* id=obj->name.c_str();
+   if(!proxy||!id||skins.size()>=16)return false;
+   const bool isFlame=std::string_view(id)=="DWL_RenderEmbeddedFlame";
+   if(isFlame){if(flame||!obj->GetAppCulled())return false;flame=obj;}
+   else{if(obj->GetAppCulled())return false;++bodies;}
+   auto* source=originalArmor->GetObjectByName(isFlame?RE::BSFixedString("DWL_Held_EmbeddedFlame"):obj->name);
+   auto* previous=Skin(source);
+   auto* cached=Skin(model->GetObjectByName(obj->name));
+   const auto one=[](const auto* x){return x&&x->skinData&&x->skinPartition&&x->skinData->bones==1&&x->bones&&x->boneWorldTransforms;};
+   if(!source||!Under(source,originalArmor)||!one(proxy)||!one(previous)||!cached||
+      proxy==previous||proxy==cached||proxy->bones==previous->bones||proxy->bones==cached->bones||
+      proxy->boneWorldTransforms==previous->boneWorldTransforms||proxy->boneWorldTransforms==cached->boneWorldTransforms||
+      previous->bones[0]!=swing||previous->boneWorldTransforms[0]!=&swing->world||
+      !Under(previous->rootParent,playerRoot))return false;
+   const std::array<void*,3> own{proxy->boneMatrices,proxy->prevBoneMatrices,proxy->skinToWorldWorldToSkinMatrix};
+   for(const auto* x:{cached,previous})for(auto* ptr:own)
+    if(ptr&&(ptr==x->boneMatrices||ptr==x->prevBoneMatrices||ptr==x->skinToWorldWorldToSkinMatrix))return false;
+   if(std::any_of(originals.begin(),originals.end(),[&](const auto& x){return x.object.get()==source;}))return false;
+   // Only the detached, independently cloned display skin is changed.
+   // The original FSMP skin, original bone and cached NIF stay untouched.
+   proxy->bones[0]=swing;
+   proxy->boneWorldTransforms[0]=previous->boneWorldTransforms[0];
+   proxy->rootParent=previous->rootParent;
+   originals.push_back({RE::NiPointer<RE::NiAVObject>{source},source->GetAppCulled(),isFlame});
+   skins.push_back({RE::NiPointer<RE::NiSkinInstance>{proxy},RE::NiPointer<RE::NiSkinInstance>{previous},RE::NiPointer<RE::NiAVObject>{previous->rootParent}});
+   return true;
+  };
+  return inspect(inspect,preview,0)&&flame&&bodies>0;
+ }
+ static bool StillBound(const std::vector<BoundSkin>& skins,RE::NiNode* swing){
+  return !skins.empty()&&swing&&std::all_of(skins.begin(),skins.end(),[&](const auto& x){
+   return x.skin&&x.source&&x.root&&x.skin->bones&&x.source->bones&&x.skin->boneWorldTransforms&&x.source->boneWorldTransforms&&
+    x.skin->bones[0]==swing&&x.source->bones[0]==swing&&x.skin->boneWorldTransforms[0]==&swing->world&&
+    x.source->boneWorldTransforms[0]==&swing->world&&x.skin->rootParent==x.root.get()&&x.source->rootParent==x.root.get();
+  });
  }
  static void CountCovered(RE::NiAVObject* obj,const std::vector<SavedVisual>& originals,unsigned depth,unsigned& bodies,bool& valid){
   if(!obj||depth>32||!valid)return;
@@ -121,18 +178,19 @@ class RigidHeldDisplay {
    std::isfinite(b.radius)&&b.radius>0.f&&b.radius<200.f;
  }
 public:
- enum class Status { Off, Waiting, Active, Fallback };
+ enum class Status { Off, Waiting, Active, Fallback, Physics };
+ static constexpr bool InUse(Status s){return s==Status::Active||s==Status::Physics;}
  void Clear(bool useLiveFuel=false,bool lit=false){
   for(unsigned i=0;i<visuals.size();++i){Detach(visuals[i].get(),parents[i].get());visuals[i].reset();}
   for(auto& v:oldShapes)if(v.object)v.object->SetAppCulled(v.flame&&useLiveFuel?!lit:v.wasCulled);
-  oldShapes.clear();original.reset();proxyFlame.reset();currentFamily=-1;
+  oldShapes.clear();boundSkins.clear();physics=false;original.reset();proxyFlame.reset();currentFamily=-1;
   for(auto& p:parents)p.reset();
   for(auto& p:sockets)p.reset();
  }
  void Reset(){Clear();nextTry={};}
  struct VisualSocket{RE::NiNode* bone{};RE::NiPoint3 center{};};
  VisualSocket LightSocket(const RE::NiAVObject* clone)const{
-  if(!clone||original.get()!=clone)return {};
+  if(physics||!clone||original.get()!=clone)return {};
   auto* flame=proxyFlame?proxyFlame->AsGeometry():nullptr;
   if(!flame||!visuals[1]||flame->parent!=visuals[1].get()||visuals[1]->parent!=parents[1].get())return {};
   return {visuals[1].get(),flame->local*flame->GetModelData().modelBound.center};
@@ -140,7 +198,7 @@ public:
  bool Sample(RE::NiAVObject* actorRoot){
   if(!actorRoot||!original||!proxyFlame||!Under(sockets[0].get(),actorRoot)||!Under(sockets[1].get(),actorRoot))return false;
   return Refresh(visuals[0].get(),parents[0].get(),sockets[0].get())&&
-         Refresh(visuals[1].get(),parents[1].get(),sockets[1].get());
+    (physics?StillBound(boundSkins,sockets[1].get()):Refresh(visuals[1].get(),parents[1].get(),sockets[1].get()));
  }
  Status Sync(RE::NiAVObject* actorRoot,RE::NiAVObject* armor,RE::NiNode* swing,int family,bool enabled,bool lit,Clock::time_point now){
   if(!enabled||!actorRoot||family<0||family>=static_cast<int>(familyNames.size())){Clear(original.get()==armor,lit);nextTry={};return Status::Off;}
@@ -166,31 +224,48 @@ public:
   if(original.get()==armor&&currentFamily==family&&sockets[0].get()==anchor&&sockets[1].get()==swing&&
      parents[0].get()==anchorParent&&parents[1].get()==swingParent&&visuals[0]&&visuals[1]&&proxyFlame&&
      visuals[0]->parent==anchorParent&&visuals[1]->parent==swingParent&&!visuals[0]->GetAppCulled()&&!visuals[1]->GetAppCulled()){
-   if(!Refresh(visuals[0].get(),anchorParent,anchor)||!Refresh(visuals[1].get(),swingParent,swing)){Clear(original.get()==armor,lit);return Status::Fallback;}
+   if(!Sample(actorRoot)){Clear(original.get()==armor,lit);return Status::Fallback;}
    proxyFlame->SetAppCulled(!lit);
    for(auto& v:oldShapes)if(!v.object->GetAppCulled())v.object->SetAppCulled(true);
-   return Status::Active;
+   return physics?Status::Physics:Status::Active;
   }
   Clear(original.get()==armor,lit);
   if(now<nextTry)return Status::Fallback;
   nextTry=now+std::chrono::seconds(2);
-  auto a=Asset(family,0),s=Asset(family,1);
+  auto a=Asset(family,0);
+  if(!a)return Status::Fallback;
   std::vector<SavedVisual> checked;
   RE::NiAVObject* foundFlame=nullptr;
-  if(!Validate(a.get(),armor,anchor,false,checked,foundFlame)||!Validate(s.get(),armor,swing,true,checked,foundFlame))return Status::Fallback;
-  unsigned bodies=0;bool valid=true;CountCovered(armor,checked,0,bodies,valid);
-  if(!valid||bodies!=checked.size())return Status::Fallback;
-  anchorParent->AttachChild(a.get(),true);
-  swingParent->AttachChild(s.get(),true);
-  if(a->parent!=anchorParent||s->parent!=swingParent||!Refresh(a.get(),anchorParent,anchor)||!Refresh(s.get(),swingParent,swing)){
-   Detach(a.get(),anchorParent);Detach(s.get(),swingParent);return Status::Fallback;
+  if(!Validate(a.get(),armor,anchor,false,checked,foundFlame))return Status::Fallback;
+  const auto anchorShapes=checked;
+  RE::NiPointer<RE::NiNode> cachedPhysics;
+  auto s=Asset(family,2,&cachedPhysics);
+  std::vector<BoundSkin> bound;
+  bool sameFrame=s&&BindPhysics(s.get(),cachedPhysics.get(),armor,actorRoot,swing,foundFlame,checked,bound);
+  auto attach=[&](bool nativeSkin){
+   unsigned bodies=0;bool valid=true;CountCovered(armor,checked,0,bodies,valid);
+   if(!valid||bodies!=checked.size()||!s||!foundFlame)return false;
+   anchorParent->AttachChild(a.get(),true);
+   swingParent->AttachChild(s.get(),true);
+   if(a->parent!=anchorParent||s->parent!=swingParent||!Refresh(a.get(),anchorParent,anchor)||
+      !Refresh(s.get(),swingParent,nativeSkin?swingParent:swing)||(nativeSkin&&!StillBound(bound,swing))){
+    Detach(a.get(),anchorParent);Detach(s.get(),swingParent);return false;
+   }
+   return true;
+  };
+  if(!sameFrame||!attach(true)){
+   // No modification of original visibility until one whole path succeeds.
+   sameFrame=false;s.reset();bound.clear();checked=anchorShapes;foundFlame=nullptr;
+   s=Asset(family,1);
+   if(!Validate(s.get(),armor,swing,true,checked,foundFlame)||!attach(false))return Status::Fallback;
   }
+  physics=sameFrame;boundSkins=std::move(bound);
   proxyFlame.reset(foundFlame);proxyFlame->SetAppCulled(!lit);
   original.reset(armor);currentFamily=family;
   parents[0].reset(anchorParent);parents[1].reset(swingParent);sockets[0].reset(anchor);sockets[1].reset(swing);
   visuals={std::move(a),std::move(s)};oldShapes=std::move(checked);
   for(auto& v:oldShapes)v.object->SetAppCulled(true);
-  return Status::Active;
+  return physics?Status::Physics:Status::Active;
  }
 };
 }
