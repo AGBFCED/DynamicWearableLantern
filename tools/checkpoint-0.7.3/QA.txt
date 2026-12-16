@@ -1,0 +1,31 @@
+PASS 45 Nordic fill, fixed frame, dimensions and transparent scan cases
+PASS 17010 synthetic right-arm samples, 17010 admissible, 664 cross-body front reaches; 41 wrist gravity directions
+Imperial ON
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+Imperial OFF
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+Nordic ON
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+Nordic OFF
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+Altmer ON
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+Altmer OFF
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+Argonian ON
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+Argonian OFF
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+Dunmer ON
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+Dunmer OFF
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+Dwemer ON
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+Dwemer OFF
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+Khajiit ON
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+Khajiit OFF
+PASS SHIELD crown/pivot/down, CPU and GPU skin bind, UV, slot39 and flame
+PASS opacity audit files=14 nonflame_shapes=76 alpha_blend=0 alpha_test_only=0 shader_or_vertex_alpha=0

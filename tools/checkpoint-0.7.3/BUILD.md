@@ -1,0 +1,3 @@
+# DWL 0.7.3 reproducibility
+
+Use predecessor ZIP and pinned Windows artifact in ci.json; do not build the legacy main/Source directory. Host tests are hud_qa.cpp (using pinned native Source headers) and pose_qa.cpp. held.cpp uses the pinned nifly and d619-left seven-family BackRight variants, with the same SHIELD reference as the 0.7.2 build. It outputs 14 models under held-overlay/meshes/DWL/Held. audit_mesh.cpp verifies body opacity flags without altering any rendering state. pack.py proves all unrelated archive entries are unmodified. No game assets or user screenshots are distributed from this checkpoint.
