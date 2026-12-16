@@ -2,6 +2,7 @@
 #include <RE/Skyrim.h>
 #include <cstdint>
 #include <string_view>
+#include "State.h"
 
 namespace dwl {
 inline constexpr auto ironFlameName = "DWL_Iron_EmbeddedFlame056";
@@ -29,9 +30,10 @@ inline void ScanEmbedded(RE::NiAVObject* object,int kind,bool lit,EmbeddedFlameR
  std::string_view name(label);
  const int flavor=EmbeddedFlameKind(name);
  if(flavor>=0){
-  const bool show=lit&&kind==flavor;
+  const int rig=LanternRig(kind);
+  const bool show=lit&&rig==flavor;
   object->SetAppCulled(!show);
-  if(kind==flavor){++result.selected;if(!object->GetAppCulled())++result.revealed;}
+  if(rig==flavor){++result.selected;if(!object->GetAppCulled())++result.revealed;}
  }else if(name.find("DWL_Test_DWL_FlameVisual")!=name.npos||name.find("DWL_Nordic_FlameVisual")!=name.npos){
   object->SetAppCulled(true);
   ++result.oldMeshes;

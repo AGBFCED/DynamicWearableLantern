@@ -29,7 +29,8 @@ inline RE::NiNode* MountSkinBone(RE::NiAVObject* root,const RE::BSFixedString& n
  return skin&&skin->bones&&skin->skinData&&skin->skinData->bones==1&&skin->bones[0]?skin->bones[0]->AsNode():nullptr;
 }
 inline bool ApplyLiveMount(RE::PlayerCharacter* actor,RE::TESObjectARMO* armor,RE::TESObjectARMA* addon,int kind,int pos,bool move){
- if(!actor||!armor||!addon||kind<0||kind>1||pos<0||pos>2)return false;
+ const int rig=LanternRig(kind);
+ if(!actor||!armor||!addon||rig<0||pos<0||pos>2)return false;
  const auto& biped=actor->GetBiped(false);
  if(!biped)return false;
  static const RE::BSFixedString clips[]={RE::BSFixedString("DWL_Test_BeltClip"),RE::BSFixedString("DWL_Nordic_BeltClip")};
@@ -38,8 +39,8 @@ inline bool ApplyLiveMount(RE::PlayerCharacter* actor,RE::TESObjectARMO* armor,R
  const auto target=MountPose(pos);
  for(const auto& part:biped->objects){
   if(!part.partClone||part.item!=armor||(part.addon&&part.addon!=addon))continue;
-  auto* anchor=MountSkinBone(part.partClone.get(),clips[kind]);
-  auto* swing=MountSkinBone(part.partClone.get(),flames[kind]);
+  auto* anchor=MountSkinBone(part.partClone.get(),clips[rig]);
+  auto* swing=MountSkinBone(part.partClone.get(),flames[rig]);
   if(!anchor||!swing||anchor==swing||!anchor->parent||anchor->parent!=swing->parent||anchor->parent->name!=pelvis)continue;
   auto* parent=anchor->parent;
   const auto old=anchor->local;

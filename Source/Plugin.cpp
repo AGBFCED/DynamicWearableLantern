@@ -23,7 +23,6 @@ namespace {
 using namespace dwl;
 constexpr auto plugin="DynamicWearableLantern.esp";
 constexpr RE::FormID oilLocal=0x80C, igniteSoundLocal=0x80E, snuffSoundLocal=0x80F;
-constexpr RE::FormID armors[]={0x801,0x813},addons[]={0x800,0x812};
 int lastLanternKind=-1;
 std::atomic_size_t stockedVendorBases{0};
 std::mutex lock,settingsIO;
@@ -130,18 +129,18 @@ template<class T>T* Form(RE::FormID id){
 }
 int WornLantern(RE::PlayerCharacter* player){
  if(!player)return -1;
- for(int kind=0;kind<2;++kind){
-  if(auto* armor=Form<RE::TESObjectARMO>(armors[kind]);armor&&player->GetWornArmor(armor->GetFormID())==armor)return kind;
+ for(int kind=0;kind<kLanternKinds;++kind){
+  if(auto* armor=Form<RE::TESObjectARMO>(lanternFamilies[kind].armor);armor&&player->GetWornArmor(armor->GetFormID())==armor)return kind;
  }
  return -1;
 }
 bool Paused(){auto* ui=RE::UI::GetSingleton();return !ui||ui->GameIsPaused()||ui->IsMenuOpen("Console")||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")||ui->IsMenuOpen("Dialogue Menu")||ui->IsMenuOpen("DialogueMenu");}
 bool SafeModelRefresh(RE::PlayerCharacter* p){return p&&p->Get3D(false)&&!p->IsDead()&&!p->IsOnMount()&&!p->IsInCombat()&&!p->IsSwimming()&&!Paused();}
 bool SafeRefresh(RE::PlayerCharacter* p){return SafeModelRefresh(p)&&!menuOpen.load();}
-// Prime both add-ons before the player can equip them. ON/OFF input no
+// Prime every add-on before the player can equip them. ON/OFF input no
 // longer invalidates cached equipment 3D or needs any armor re-equip.
 void PrimeModels(int position){
- for(int k=0;k<2;++k)if(auto* aa=Form<RE::TESObjectARMA>(addons[k])){
+ for(int k=0;k<kLanternKinds;++k)if(auto* aa=Form<RE::TESObjectARMA>(lanternFamilies[k].addon)){
   for(auto& model:aa->bipedModels)model.SetModel(EmbeddedModelPath(k,position));
  }
 }
@@ -156,8 +155,8 @@ void Apply(bool force=false){
  if(livearm::Active()||action.active()||(worn>=0&&!SafeModelRefresh(p))){pending=true;mountFeedback=MountFeedback::Unsafe;return;}
  Session snapshot;{std::scoped_lock g(lock);snapshot=state;pending=false;}
  bool changed=false, anyForm=false;
- for(int kind=0;kind<2;++kind){
-  auto* aa=Form<RE::TESObjectARMA>(addons[kind]);if(!aa)continue;
+ for(int kind=0;kind<kLanternKinds;++kind){
+  auto* aa=Form<RE::TESObjectARMA>(lanternFamilies[kind].addon);if(!aa)continue;
   anyForm=true;
   const auto path=EmbeddedModelPath(kind,snapshot.config.position);
   for(auto& model:aa->bipedModels){
@@ -171,8 +170,8 @@ void Apply(bool force=false){
  if(changed||force||mountAttemptKind!=worn||mountAttemptPosition!=pos){
   mountAttemptKind=worn;mountAttemptPosition=pos;mountAttempt=MountAttempt::Fresh;
  }
- auto* armor=Form<RE::TESObjectARMO>(armors[worn]);
- auto* addon=Form<RE::TESObjectARMA>(addons[worn]);
+ auto* armor=Form<RE::TESObjectARMO>(lanternFamilies[worn].armor);
+ auto* addon=Form<RE::TESObjectARMA>(lanternFamilies[worn].addon);
  const auto now=Clock::now();
  // Check the actual equipped bones. A successful ARMA SetModel says
  // nothing about the existing BipedAnim clone surviving a path change.
@@ -228,8 +227,8 @@ class EquipListener final:public RE::BSTEventSink<RE::TESEquipEvent>{
  public:
  RE::BSEventNotifyControl ProcessEvent(const RE::TESEquipEvent* e,RE::BSTEventSource<RE::TESEquipEvent>*) override{
   if(!e||!ready.load()||e->actor.get()!=RE::PlayerCharacter::GetSingleton())return RE::BSEventNotifyControl::kContinue;
-  for(auto id:armors){
-   if(auto* armor=Form<RE::TESObjectARMO>(id);armor&&armor->GetFormID()==e->baseObject){
+  for(const auto& family:lanternFamilies){
+   if(auto* armor=Form<RE::TESObjectARMO>(family.armor);armor&&armor->GetFormID()==e->baseObject){
     equipmentDirty.store(true);break;
    }
   }
@@ -318,8 +317,8 @@ void UpdateEmbeddedFlame(RE::PlayerCharacter* actor,int kind,bool lit,Clock::tim
  if(kind==lastFlameKind&&lit==lastFlameLit&&now<flameNextCheck)return;
  lastFlameKind=kind;lastFlameLit=lit;flameNextCheck=now+std::chrono::milliseconds(260);
  const auto result=SyncEmbeddedFlame(actor,kind,lit,
-  kind>=0&&kind<2?Form<RE::TESObjectARMO>(armors[kind]):nullptr,
-  kind>=0&&kind<2?Form<RE::TESObjectARMA>(addons[kind]):nullptr);
+  ValidLanternKind(kind)?Form<RE::TESObjectARMO>(lanternFamilies[kind].armor):nullptr,
+  ValidLanternKind(kind)?Form<RE::TESObjectARMA>(lanternFamilies[kind].addon):nullptr);
  flameStatus=kind<0?FlameStatus::NoLantern:
   !result.selected?(result.oldMeshes?FlameStatus::OldMesh:FlameStatus::Missing):
   !lit?FlameStatus::Hidden:result.revealed?FlameStatus::Shown:FlameStatus::Blocked;
@@ -514,7 +513,7 @@ void __stdcall Render(){
  Session active;std::string info;bool armed,writeFailed;
  {std::scoped_lock g(lock);active=state;info=status;armed=capture.armed;writeFailed=settingsWriteFailed;}
  Settings draft=active.config;
- TextUnformatted("Two wearable lanterns / three mount presets / shared fuel tank");
+ TextUnformatted("Seven wearable lanterns / three mount presets / shared fuel tank");
  if(Button("Back Right"))draft.position=0;
  SameLine();if(Button("Front Right"))draft.position=1;
  SameLine();if(Button("Front Left"))draft.position=2;

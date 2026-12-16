@@ -14,13 +14,14 @@ namespace dwl {
 // The flame is skinned only to the lantern's swing bone. Use the mesh's
 // skin instance rather than a global bone name: SMP may replace/rename it.
 inline RE::BSGeometry* FindFlameVisual(RE::NiAVObject* root,int kind){
- if(!root||kind<0||kind>1)return nullptr;
+ const int rig=LanternRig(kind);
+ if(!root||rig<0)return nullptr;
  static const RE::BSFixedString ironNew(ironFlameName),nordicNew(nordicFlameName);
- if(auto* object=root->GetObjectByName(kind==1?nordicNew:ironNew))
+ if(auto* object=root->GetObjectByName(rig==1?nordicNew:ironNew))
   if(auto* geometry=object->AsGeometry())return geometry;
  static const RE::BSFixedString iron("DWL_Test_DWL_FlameVisual");
  static const RE::BSFixedString nordic("DWL_Nordic_FlameVisual");
- if(auto* object=root->GetObjectByName(kind==1?nordic:iron))return object->AsGeometry();
+ if(auto* object=root->GetObjectByName(rig==1?nordic:iron))return object->AsGeometry();
  return nullptr;
 }
 
@@ -59,16 +60,17 @@ inline bool PlausibleFlameMount(const FlameMount& m,const RE::NiPoint3& expected
  return std::isfinite(distance2)&&distance2<=50.f*50.f;
 }
 inline FlameMount ResolveFlameMount(RE::NiAVObject* root,int kind,int pos){
- if(!root||kind<0||kind>1||pos<0||pos>=3)return {};
- const auto o=(kind==1?kNordicModelFlame:kModelFlame)[pos];
+ const int rig=LanternRig(kind);
+ if(!root||rig<0||pos<0||pos>=3)return {};
+ const auto o=(rig==1?kNordicModelFlame:kModelFlame)[pos];
  const RE::NiPoint3 equippingOffset{o.x,o.y,o.z};
  const auto expected=root->world*equippingOffset;
  if(const auto nearest=FindFlameMount(root,kind);PlausibleFlameMount(nearest,expected))return nearest;
  static const RE::BSFixedString iron("DWL_SMP_Swing");
  static const RE::BSFixedString nordic("DWL_Nordic_SMP_Swing");
- if(auto* object=root->GetObjectByName(kind==1?nordic:iron)){
+ if(auto* object=root->GetObjectByName(rig==1?nordic:iron)){
   if(auto* swing=object->AsNode()){
-   const auto swingOffset=(kind==1?kNordicSwingFlame:kSwingFlame)[pos];
+   const auto swingOffset=(rig==1?kNordicSwingFlame:kSwingFlame)[pos];
    const FlameMount candidate{swing,{swingOffset.x,swingOffset.y,swingOffset.z}};
    if(PlausibleFlameMount(candidate,expected))return candidate;
   }
@@ -178,7 +180,8 @@ public:
   next->name="DWL_NativeLanternPoint";
   auto& data=next->GetLightRuntimeData();
   data.ambient=RE::NiColor{0.0f,0.0f,0.0f};
-  data.diffuse=RE::NiColor{1.0f,0.72f,0.39f};
+  const auto tint=LanternTint(kind);
+  data.diffuse=RE::NiColor{tint.r,tint.g,tint.b};
   data.radius=RE::NiPoint3{tuning.radius,tuning.radius,0.0f};
   data.fade=tuning.brightness;
   render::SetAttenuation(next.get(),tuning.radius);

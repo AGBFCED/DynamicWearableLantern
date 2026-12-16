@@ -49,9 +49,31 @@ inline constexpr std::array<std::array<const char*,2>,3> nordicPaths{{
  {{"DWL\\Nordic\\FrontRight_OFF.nif","DWL\\Nordic\\FrontRight_ON.nif"}},
  {{"DWL\\Nordic\\FrontLeft_OFF.nif","DWL\\Nordic\\FrontLeft_ON.nif"}}
 }};
+using LanternPaths=std::array<std::array<const char*,2>,3>;
+#define DWL_RACE_PATHS(race) LanternPaths{{ \
+ {{"DWL\\" race "\\BackRight_OFF.nif","DWL\\" race "\\BackRight_ON.nif"}}, \
+ {{"DWL\\" race "\\FrontRight_OFF.nif","DWL\\" race "\\FrontRight_ON.nif"}}, \
+ {{"DWL\\" race "\\FrontLeft_OFF.nif","DWL\\" race "\\FrontLeft_ON.nif"}} \
+}}
+struct LanternFamily {std::uint32_t armor,addon;int rig;LanternPaths models;};
+// Family identity controls equip/form paths. The five racial lanterns share
+// the validated iron rig (same named clip, swing bone and embedded flame).
+inline constexpr std::array lanternFamilies{
+ LanternFamily{0x801,0x800,0,paths},
+ LanternFamily{0x813,0x812,1,nordicPaths},
+ LanternFamily{0x820,0x825,0,DWL_RACE_PATHS("Dunmer")},
+ LanternFamily{0x821,0x826,0,DWL_RACE_PATHS("Altmer")},
+ LanternFamily{0x822,0x827,0,DWL_RACE_PATHS("Dwemer")},
+ LanternFamily{0x823,0x828,0,DWL_RACE_PATHS("Khajiit")},
+ LanternFamily{0x824,0x829,0,DWL_RACE_PATHS("Argonian")}
+};
+#undef DWL_RACE_PATHS
+inline constexpr int kLanternKinds=static_cast<int>(lanternFamilies.size());
+constexpr bool ValidLanternKind(int kind){return kind>=0&&kind<kLanternKinds;}
+constexpr int LanternRig(int kind){return ValidLanternKind(kind)?lanternFamilies[kind].rig:-1;}
 constexpr const char* ModelPath(int kind,int pos,bool on){
  const auto index=std::clamp(pos,0,2);
- return (kind==1?nordicPaths:paths)[index][on?1:0];
+ return lanternFamilies[ValidLanternKind(kind)?kind:0].models[index][on?1:0];
 }
 // Models authored ON/OFF carry their own visible/absent flames, so keeping
 // the intended path does not depend on runtime child lookup or a cull flag.
@@ -63,6 +85,15 @@ constexpr const char* WornModelPath(int kind,int pos,int wornKind,bool lit){
 // equipped clone, not by asking Skyrim to reload the armor every toggle.
 constexpr const char* EmbeddedModelPath(int kind,int pos){return ModelPath(kind,pos,true);}
 
+// Visual tint is family-dependent even where the physical rig is shared.
+// Keep the existing warm-white output of the original two lanterns.
+struct LightTint {float r,g,b;};
+inline constexpr std::array<LightTint,kLanternKinds> lanternTints{{
+ {1.00f,.72f,.39f}, {1.00f,.72f,.39f}, {1.00f,.52f,.30f},
+ {1.00f,.83f,.55f}, {.50f,.95f,.89f}, {.65f,.77f,1.00f},
+ {.79f,1.00f,.56f}
+}};
+constexpr LightTint LanternTint(int kind){return lanternTints[ValidLanternKind(kind)?kind:0];}
 struct LightTuning { float radius=380.0f, brightness=1.35f; };
 constexpr LightTuning ComputeLightSettings(Settings s,std::uint32_t fuel){
  s=Normalize(s);
