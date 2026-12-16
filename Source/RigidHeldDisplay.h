@@ -14,11 +14,11 @@
 namespace dwl {
 class RigidHeldDisplay {
  using Clock=std::chrono::steady_clock;
- struct SavedVisual{RE::NiPointer<RE::NiAVObject> object;bool wasCulled;};
+ struct SavedVisual{RE::NiPointer<RE::NiAVObject> object;bool wasCulled,flame;};
  std::array<RE::NiPointer<RE::NiNode>,2> visuals{};
  std::array<RE::NiPointer<RE::NiNode>,2> parents{},sockets{};
  int currentFamily=-1;
- RE::NiPointer<RE::NiAVObject> original;
+ RE::NiPointer<RE::NiAVObject> original,proxyFlame;
  std::vector<SavedVisual> oldShapes;
  Clock::time_point nextTry{};
  // Same ordered IDs as HeldLantern.h/ESP; includes no runtime filesystem access.
@@ -68,24 +68,27 @@ class RigidHeldDisplay {
   if(!n||n==model.get()||n->parent)return {};
   return RE::NiPointer<RE::NiNode>{n};
  }
- static bool Validate(RE::NiNode* proxy,RE::NiAVObject* armor,RE::NiNode* bone,std::vector<SavedVisual>& originals){
+ static bool Validate(RE::NiNode* proxy,RE::NiAVObject* armor,RE::NiNode* bone,bool swing,
+                      std::vector<SavedVisual>& originals,RE::NiAVObject*& foundFlame){
   if(!proxy||proxy->GetAppCulled())return false;
   unsigned matched=0;
   for(const auto& child:proxy->GetChildren()){
    if(!child)continue;
    const char* name=child->name.c_str();
    auto* geo=child->AsGeometry();
-   if(!name||!geo||child->GetAppCulled()||geo->GetGeometryRuntimeData().skinInstance||
-     std::string_view(name).find("Flame")!=std::string_view::npos)return false;
-   auto* old=armor->GetObjectByName(child->name);
+   if(!name||!geo||geo->GetGeometryRuntimeData().skinInstance)return false;
+   const bool flame=std::string_view(name)=="DWL_RenderEmbeddedFlame";
+   if(flame){if(!swing||foundFlame||!child->GetAppCulled())return false;foundFlame=child.get();}
+   else if(child->GetAppCulled()||std::string_view(name).find("Flame")!=std::string_view::npos)return false;
+   auto* old=flame?armor->GetObjectByName(RE::BSFixedString("DWL_Held_EmbeddedFlame")):armor->GetObjectByName(child->name);
    auto* oldGeo=old?old->AsGeometry():nullptr;
    auto* skin=oldGeo?oldGeo->GetGeometryRuntimeData().skinInstance.get():nullptr;
    if(!skin||!skin->bones||!skin->skinData||skin->skinData->bones!=1||skin->bones[0]!=bone||!Under(old,armor))return false;
    if(std::any_of(originals.begin(),originals.end(),[&](const auto& e){return e.object.get()==old;}))return false;
-   originals.push_back({RE::NiPointer<RE::NiAVObject>{old},old->GetAppCulled()});
+   originals.push_back({RE::NiPointer<RE::NiAVObject>{old},old->GetAppCulled(),flame});
    if(++matched>32)return false;
   }
-  return matched>0;
+  return matched>(swing?1u:0u)&&(!swing||foundFlame);
  }
  static void CountCovered(RE::NiAVObject* obj,const std::vector<SavedVisual>& originals,unsigned depth,unsigned& bodies,bool& valid){
   if(!obj||depth>32||!valid)return;
@@ -94,8 +97,6 @@ class RigidHeldDisplay {
    return;
   }
   if(obj->AsGeometry()){
-   const char* label=obj->name.c_str();
-   if(label&&std::string_view(label)=="DWL_Held_EmbeddedFlame")return;
    ++bodies;
    valid=std::any_of(originals.begin(),originals.end(),[&](const auto& e){return e.object.get()==obj;});
   }
@@ -121,49 +122,62 @@ class RigidHeldDisplay {
  }
 public:
  enum class Status { Off, Waiting, Active, Fallback };
- void Clear(){
+ void Clear(bool useLiveFuel=false,bool lit=false){
   for(unsigned i=0;i<visuals.size();++i){Detach(visuals[i].get(),parents[i].get());visuals[i].reset();}
-  for(auto& v:oldShapes)if(v.object)v.object->SetAppCulled(v.wasCulled);
-  oldShapes.clear();original.reset();currentFamily=-1;
+  for(auto& v:oldShapes)if(v.object)v.object->SetAppCulled(v.flame&&useLiveFuel?!lit:v.wasCulled);
+  oldShapes.clear();original.reset();proxyFlame.reset();currentFamily=-1;
   for(auto& p:parents)p.reset();
   for(auto& p:sockets)p.reset();
  }
  void Reset(){Clear();nextTry={};}
- Status Sync(RE::NiAVObject* actorRoot,RE::NiAVObject* armor,RE::NiNode* swing,int family,bool enabled,Clock::time_point now){
-  if(!enabled||!actorRoot||family<0||family>=static_cast<int>(familyNames.size())){Reset();return Status::Off;}
-  if(!armor||!BoneName(swing,"DWL_Held_SMP_Swing")){Clear();return Status::Waiting;}
+ struct VisualSocket{RE::NiNode* bone{};RE::NiPoint3 center{};};
+ VisualSocket LightSocket(const RE::NiAVObject* clone)const{
+  if(!clone||original.get()!=clone)return {};
+  auto* flame=proxyFlame?proxyFlame->AsGeometry():nullptr;
+  if(!flame||!visuals[1]||flame->parent!=visuals[1].get()||visuals[1]->parent!=parents[1].get())return {};
+  return {visuals[1].get(),flame->local*flame->GetModelData().modelBound.center};
+ }
+ bool Sample(RE::NiAVObject* actorRoot){
+  if(!actorRoot||!original||!proxyFlame||!Under(sockets[0].get(),actorRoot)||!Under(sockets[1].get(),actorRoot))return false;
+  return Refresh(visuals[0].get(),parents[0].get(),sockets[0].get())&&
+         Refresh(visuals[1].get(),parents[1].get(),sockets[1].get());
+ }
+ Status Sync(RE::NiAVObject* actorRoot,RE::NiAVObject* armor,RE::NiNode* swing,int family,bool enabled,bool lit,Clock::time_point now){
+  if(!enabled||!actorRoot||family<0||family>=static_cast<int>(familyNames.size())){Clear(original.get()==armor,lit);nextTry={};return Status::Off;}
+  if(!armor||!BoneName(swing,"DWL_Held_SMP_Swing")){Clear(original.get()==armor,lit);return Status::Waiting;}
   auto* grip=swing->parent;
-  if(!grip||!grip->parent||!BoneName(grip,"DWL_Held_Grip")||!Under(swing,actorRoot)){Clear();return Status::Fallback;}
+  if(!grip||!grip->parent||!BoneName(grip,"DWL_Held_Grip")||!Under(swing,actorRoot)){Clear(original.get()==armor,lit);return Status::Fallback;}
   RE::NiNode* anchor=nullptr;
   for(const auto& child:grip->GetChildren()){
    auto* n=child?child->AsNode():nullptr;
    if(n!=swing&&BoneName(n,"DWL_Held_SMP_Anchor")){
-    if(anchor){Clear();return Status::Fallback;}
+    if(anchor){Clear(original.get()==armor,lit);return Status::Fallback;}
     anchor=n;
    }
   }
-  if(!anchor||!Under(anchor,actorRoot)){Clear();return Status::Fallback;}
-  // Prefer same-frame attachment to independent grafted nodes. If the bones
-  // are children of the biped clone, attach to the normal 3P root and read
-  // the same live bone transforms without inheriting biped hide flags.
-  const bool grafted=!Under(anchor,armor)&&!Under(swing,armor);
+  if(!anchor||!Under(anchor,actorRoot)){Clear(original.get()==armor,lit);return Status::Fallback;}
+  // Keep sampled poses outside the biped and out of animation traversal
+  // through the physics bones. HDT can write their world matrices directly,
+  // without propagating its final transform down to newly attached children.
   auto* scene=actorRoot->AsNode();
-  if(!grafted&&(!scene||Under(scene,armor))){Clear();return Status::Fallback;}
-  auto* anchorParent=grafted?anchor:scene;
-  auto* swingParent=grafted?swing:scene;
+  if(!scene||Under(scene,armor)){Clear(original.get()==armor,lit);return Status::Fallback;}
+  auto* anchorParent=scene;
+  auto* swingParent=scene;
   if(original.get()==armor&&currentFamily==family&&sockets[0].get()==anchor&&sockets[1].get()==swing&&
-     parents[0].get()==anchorParent&&parents[1].get()==swingParent&&visuals[0]&&visuals[1]&&
+     parents[0].get()==anchorParent&&parents[1].get()==swingParent&&visuals[0]&&visuals[1]&&proxyFlame&&
      visuals[0]->parent==anchorParent&&visuals[1]->parent==swingParent&&!visuals[0]->GetAppCulled()&&!visuals[1]->GetAppCulled()){
-   if(!Refresh(visuals[0].get(),anchorParent,anchor)||!Refresh(visuals[1].get(),swingParent,swing)){Clear();return Status::Fallback;}
+   if(!Refresh(visuals[0].get(),anchorParent,anchor)||!Refresh(visuals[1].get(),swingParent,swing)){Clear(original.get()==armor,lit);return Status::Fallback;}
+   proxyFlame->SetAppCulled(!lit);
    for(auto& v:oldShapes)if(!v.object->GetAppCulled())v.object->SetAppCulled(true);
    return Status::Active;
   }
-  Clear();
+  Clear(original.get()==armor,lit);
   if(now<nextTry)return Status::Fallback;
   nextTry=now+std::chrono::seconds(2);
   auto a=Asset(family,0),s=Asset(family,1);
   std::vector<SavedVisual> checked;
-  if(!Validate(a.get(),armor,anchor,checked)||!Validate(s.get(),armor,swing,checked))return Status::Fallback;
+  RE::NiAVObject* foundFlame=nullptr;
+  if(!Validate(a.get(),armor,anchor,false,checked,foundFlame)||!Validate(s.get(),armor,swing,true,checked,foundFlame))return Status::Fallback;
   unsigned bodies=0;bool valid=true;CountCovered(armor,checked,0,bodies,valid);
   if(!valid||bodies!=checked.size())return Status::Fallback;
   anchorParent->AttachChild(a.get(),true);
@@ -171,6 +185,7 @@ public:
   if(a->parent!=anchorParent||s->parent!=swingParent||!Refresh(a.get(),anchorParent,anchor)||!Refresh(s.get(),swingParent,swing)){
    Detach(a.get(),anchorParent);Detach(s.get(),swingParent);return Status::Fallback;
   }
+  proxyFlame.reset(foundFlame);proxyFlame->SetAppCulled(!lit);
   original.reset(armor);currentFamily=family;
   parents[0].reset(anchorParent);parents[1].reset(swingParent);sockets[0].reset(anchor);sockets[1].reset(swing);
   visuals={std::move(a),std::move(s)};oldShapes=std::move(checked);

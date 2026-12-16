@@ -357,8 +357,9 @@ void SyncLight(RE::PlayerCharacter* actor,int kind){
  Session snapshot;{std::scoped_lock g(lock);snapshot=state;}
  auto* clone=IsHeldKind(kind)?FindHeldClone(actor,Form<RE::TESObjectARMO>(PresentationArmor(kind)),
   Form<RE::TESObjectARMA>(PresentationAddon(kind))):nullptr;
+ const auto socket=rigidStatus.load()==RigidHeldDisplay::Status::Active&&clone?rigidDisplay.LightSocket(clone):RigidHeldDisplay::VisualSocket{};
  nativeLightActive=nativeLight.Sync(actor,snapshot.lit&&kind>=0,snapshot.config.position,kind,
-    ComputeLightSettings(snapshot.config,snapshot.fuel),clone);
+    ComputeLightSettings(snapshot.config,snapshot.fuel),clone,{socket.bone,socket.center});
 }
 void UpdateEmbeddedFlame(RE::PlayerCharacter* actor,int kind,bool lit,Clock::time_point now){
  if(kind==lastFlameKind&&lit==lastFlameLit&&now<flameNextCheck)return;
@@ -643,14 +644,14 @@ void Tick(){
  if(modelChanged||pending.load()||needsRefresh.load())Apply();
  bool visualLit;{std::scoped_lock g(lock);visualLit=worn&&state.lit;}
  UpdateEmbeddedFlame(p,kind,visualLit,now);
- SyncLight(p,kind);
  bool rigidEnabled;{std::scoped_lock g(lock);rigidEnabled=state.config.rigidHeldBody;}
  const auto* camera=RE::PlayerCamera::GetSingleton();
  const auto* right=p->GetEquippedObject(false);
  const auto* weapon=right?right->As<RE::TESObjectWEAP>():nullptr;
  const bool bothHands=weapon&&(weapon->IsTwoHandedSword()||weapon->IsTwoHandedAxe()||weapon->IsBow()||weapon->IsCrossbow());
  rigidStatus=rigidDisplay.Sync(p->Get3D(false),heldClone,heldSwing,HeldFamily(kind),
-  rigidEnabled&&IsHeldKind(kind)&&camera&&!camera->IsInFirstPerson()&&!bothHands&&!p->IsSwimming()&&!p->IsOnMount(),now);
+  rigidEnabled&&IsHeldKind(kind)&&camera&&!camera->IsInFirstPerson()&&!bothHands&&!p->IsSwimming()&&!p->IsOnMount(),visualLit,now);
+ SyncLight(p,kind);
  TraceCamera(p,kind,now);
  if(gearGesture){
   const auto cue=*gearGesture;
@@ -667,11 +668,21 @@ void Tick(){
 }
 VOID CALLBACK Timer(PVOID,BOOLEAN){
  if(!ready.load())return;
- if(!actionPending.load()&&!livearm::Active()&&!equipmentDirty.load()&&!gearPending.load()&&!nativeLightActive.load()&&rigidStatus.load()!=RigidHeldDisplay::Status::Active&&timerPulse.fetch_add(1)%5!=0)return;
+ const auto pulse=timerPulse.fetch_add(1);
+ const bool active=rigidStatus.load()==RigidHeldDisplay::Status::Active;
+ const bool busy=actionPending.load()||livearm::Active()||equipmentDirty.load()||gearPending.load()||nativeLightActive.load();
+ if(!active&&pulse%(busy?3u:15u)!=0)return;
  if(queued.exchange(true))return;
+ const bool sample=active&&pulse%3u!=0&&!equipmentDirty.load();
  const auto token=generation.load();
- SKSE::GetTaskInterface()->AddTask([token]{
-  if(token==generation.load()&&ready.load())Tick();
+ SKSE::GetTaskInterface()->AddTask([token,sample]{
+  if(token==generation.load()&&ready.load()){
+   if(sample&&rigidStatus.load()==RigidHeldDisplay::Status::Active&&!menuOpen.load()&&!Paused()){
+    auto* actor=RE::PlayerCharacter::GetSingleton();
+    auto* camera=RE::PlayerCamera::GetSingleton();
+    if(!actor||!camera||camera->IsInFirstPerson()||!rigidDisplay.Sample(actor->Get3D(false)))Tick();
+   }else Tick();
+  }
   queued=false;
  });
 }
@@ -773,8 +784,9 @@ void __stdcall Render(){
  SameLine();if(Button("HUD While Lit"))draft.hudMode=WhileLit;
  const char* modes[]={"HUD always visible while worn","HUD on equip, refill, ON / OFF and below 30%","HUD hidden","HUD while lit, with a slow fade after switching off"};
  TextUnformatted(modes[Normalize(draft).hudMode]);
- SliderInt("HUD Event / OFF Fade Duration (seconds)",&draft.hudSeconds,1,30);
- TextUnformatted("Events: total display time. Switching off: fade time in Events and While Lit.");
+ SliderInt("HUD Events / OFF fade time (seconds)",&draft.hudSeconds,1,30);
+ TextUnformatted("Switching off: fully visible to invisible over this many seconds (Events / While Lit).");
+ TextUnformatted("Other events: total display time, including their usual short fade.");
  const bool xChanged=SliderInt("HUD horizontal position",&draft.hudX,0,100,"%d%%");
  const bool yChanged=SliderInt("HUD vertical position",&draft.hudY,0,100,"%d%%");
  bool preview=previewHud.load();
@@ -988,7 +1000,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse){
  auto* m=SKSE::GetMessagingInterface();
  auto* serialization=SKSE::GetSerializationInterface();
  if(!m||!SKSE::GetTaskInterface()||!serialization)return false;
- if(!CreateTimerQueueTimer(&tickTimer,nullptr,Timer,nullptr,50,50,WT_EXECUTEDEFAULT))return false;
+ if(!CreateTimerQueueTimer(&tickTimer,nullptr,Timer,nullptr,16,16,WT_EXECUTEDEFAULT))return false;
  if(!m->RegisterListener(Message)){DeleteTimerQueueTimer(nullptr,tickTimer,INVALID_HANDLE_VALUE);return false;}
  serialization->SetUniqueID(kSerializationID);
  serialization->SetSaveCallback(Save);

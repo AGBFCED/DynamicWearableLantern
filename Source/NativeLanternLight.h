@@ -180,7 +180,7 @@ public:
   const float brightness=FlickeredBrightness(tuning.brightness);
   if(d.fade!=brightness)d.fade=brightness;
  }
- bool Sync(RE::PlayerCharacter* actor,bool on,int pos,int kind=0,LightTuning tuning={},RE::NiAVObject* heldClone=nullptr){
+ bool Sync(RE::PlayerCharacter* actor,bool on,int pos,int kind=0,LightTuning tuning={},RE::NiAVObject* heldClone=nullptr,FlameMount visualSocket={}){
   if(!on||!actor||pos<0||pos>=3){Clear();return false;}
   auto* root=actor->Get3D(false);
   auto* parentCell=actor->GetParentCell();
@@ -196,7 +196,10 @@ public:
    auto* location=root->GetObjectByName(hand);
    if(location&&heldClone){
     const auto candidate=FindFlameMount(heldClone,kind);
-    if(IsVerifiedLeftMount(candidate.bone)&&PlausibleFlameMount(candidate,location->world.translate))mount=candidate;
+    if(IsVerifiedLeftMount(candidate.bone)){
+     if(PlausibleFlameMount(visualSocket,location->world.translate))mount=visualSocket;
+     else if(PlausibleFlameMount(candidate,location->world.translate))mount=candidate;
+    }
    }
   }else mount=ResolveFlameMount(root,kind,pos);
   auto* socket=mount.bone;

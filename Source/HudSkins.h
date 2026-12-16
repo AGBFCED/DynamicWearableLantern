@@ -103,7 +103,7 @@ void PaintVanillaFuel(const HudTheme& h,float fraction,Rect rect,Cap cap,Gradien
 }
 struct HudPercentSlot{float x,y,right,bottom;};
 inline HudPercentSlot FuelNumberSlot(int style,const HudTheme& h){
- const float right=style==NordicHud?h.width-4.f:h.width-h.padding+9.f;
+ const float right=(style==NordicHud?h.width-4.f:h.width-h.padding+9.f)-4.f;
  const float bottom=h.barY-4.f;
  return {std::max(0.f,right-44.f),std::max(0.f,bottom-14.f),right,bottom};
 }

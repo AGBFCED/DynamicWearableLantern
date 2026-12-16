@@ -45,7 +45,7 @@ constexpr std::int64_t HudDisplayDurationMs(Settings s){return 1000LL*std::clamp
 constexpr float ManualHudOffOpacity(std::int64_t remainingMs,std::int64_t durationMs){
  if(remainingMs<=0||durationMs<=0)return 0.f;
  const float x=std::clamp(static_cast<float>(remainingMs)/durationMs,0.0f,1.0f);
- return x*x*(3.0f-2.0f*x);
+ return x; // Manual OFF reaches zero at a constant rate set by HudSeconds.
 }
 constexpr float FuelHudOpacity(Settings s,bool equipped,bool playable,bool lit,std::int64_t eventMs,std::int64_t offMs,std::int64_t offDurationMs){
  if(!equipped||!playable||s.hudMode==Off)return 0.f;
