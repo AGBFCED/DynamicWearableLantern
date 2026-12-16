@@ -71,6 +71,19 @@ inline Route FrontRoute(V shoulder,V left,V flame,float a,float b,float t,bool s
  }
  return {};
 }
+struct PinchFit{V point{};float gap{-1.f};};
+inline PinchFit FindPinch(V indexA,V indexB,V thumbA,V thumbB){
+ const auto u=indexB-indexA,v=thumbB-thumbA,w=indexA-thumbA;
+ const float a=Dot(u,u),e=Dot(v,v),b=Dot(u,v),c=Dot(u,w),f=Dot(v,w),det=a*e-b*b;
+ if(!(a>.04f&&e>.04f))return {};
+ float s=det>a*e*1e-5f?std::clamp((b*f-c*e)/det,0.f,1.f):.5f;
+ float t=(b*s+f)/e;
+ if(t<0.f){t=0.f;s=std::clamp(-c/a,0.f,1.f);}
+ else if(t>1.f){t=1.f;s=std::clamp((b-c)/a,0.f,1.f);}
+ const auto p=indexA+u*s,q=thumbA+v*t;
+ const float gap=Len(p-q);
+ return std::isfinite(gap)?PinchFit{(p+q)*.5f,gap}:PinchFit{};
+}
 struct GripPose{ M rotation{};V translation{};bool valid{};};
 inline GripPose FitCrown(V parentOrigin,const M& parent,float parentScale,float gripScale,V worldPalm,V worldCross){
  worldCross.z=0;

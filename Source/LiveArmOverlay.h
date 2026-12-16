@@ -20,7 +20,7 @@ struct Gesture {
  heldpose::V shieldDown{},flameLocal{};
  bool hasFlame{},wristOnly{};
  RE::NiNode* grip{};
- std::array<RE::NiNode*,4> finger{};
+ std::array<RE::NiNode*,7> finger{};
 };
 inline std::atomic<std::shared_ptr<const Gesture>> current;
 inline std::atomic_bool live{false},holdLive{false};
@@ -122,7 +122,15 @@ inline void ApplyPalmGrip(RE::NiNode* grip,const Gesture& hold){
  if(!usable(i0)||!usable(i1)||!usable(p0)||!usable(p1)||Len(i0-p0)<.4f)return;
  const auto index=i0+(i1-i0)*.48f,pinky=p0+(p1-p0)*.48f;
  const auto h=HeldMatrix(hw.rotate),p=HeldMatrix(pw.rotate);
- const auto palm=HeldVector(hw.translate)+Apply(h,(index+pinky)*(.5f*hw.scale));
+ V contact=index+(pinky-index)*.22f;
+ const auto tip=HeldSegment(hand,hold.finger[4]),thumb0=HeldSegment(hand,hold.finger[5]),thumb1=HeldSegment(hand,hold.finger[6]);
+ if(usable(tip)&&usable(thumb0)&&usable(thumb1)){
+  const auto pinch=FindPinch(i1,tip,thumb0,thumb1);
+  const float handWidth=Len(i0-p0);
+  if(pinch.gap>=handWidth*.16f&&pinch.gap<=handWidth*.85f&&Len(pinch.point-index)<handWidth*.9f)
+   contact=pinch.point;
+ }
+ const auto palm=HeldVector(hw.translate)+Apply(h,contact*hw.scale);
  auto crossbar=Apply(h,pinky-index);crossbar.z=0;
  if(Len(crossbar)<.4f){crossbar=Apply(HeldMatrix(hold.root->world.rotate),V{1,0,0});crossbar.z=0;}
  const auto anchored=FitCrown(HeldVector(pw.translate),p,pw.scale,scale,palm,crossbar);
@@ -229,11 +237,11 @@ inline void SetHold(RE::NiAVObject* root,bool enabled,RE::NiNode* shield=nullptr
  if(!ResolveChain(g)){SetHold(nullptr,false);return;}
  g.wristOnly=wristOnly;
  if(grip&&grip->parent&&*reinterpret_cast<const std::uintptr_t*>(grip)==expectedNodeVTable){
-  constexpr const char* names[]={"NPC L Finger10 [LF10]","NPC L Finger11 [LF11]","NPC L Finger40 [LF40]","NPC L Finger41 [LF41]"};
-  for(unsigned i=0;i<4;++i){
+  constexpr const char* names[]={"NPC L Finger10 [LF10]","NPC L Finger11 [LF11]","NPC L Finger40 [LF40]","NPC L Finger41 [LF41]","NPC L Finger12 [LF12]","NPC L Finger01 [LF01]","NPC L Finger02 [LF02]"};
+  for(unsigned i=0;i<std::size(names);++i){
    if(auto* f=root->GetObjectByName(RE::BSFixedString(names[i])))g.finger[i]=f->AsNode();
   }
-  if(std::all_of(g.finger.begin(),g.finger.end(),[](auto* n){return n!=nullptr;}))g.grip=grip;
+  if(std::all_of(g.finger.begin(),g.finger.begin()+4,[](auto* n){return n!=nullptr;}))g.grip=grip;
  }
  if(shield&&shield!=g.chain[2]){
   auto down=heldpose::V{0,-1,0};

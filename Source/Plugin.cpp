@@ -758,9 +758,10 @@ void __stdcall DrawHud(){
  auto* io=GetIO();
  auto* draw=GetForegroundDrawList();
  if(!io||!draw||io->DisplaySize.x<240||io->DisplaySize.y<160)return;
+ const auto number=FuelNumberSlot(view.config.hudStyle,theme,view.config.hudPercent);
  const float scale=std::min({std::clamp(io->DisplaySize.y/1080.0f,0.85f,1.65f)*HudScaleFactor(view.config.hudScale,theme.scale),
-  (io->DisplaySize.x-16.0f)/theme.width,(io->DisplaySize.y-16.0f)/theme.height});
- const auto anchor=HudAnchor(io->DisplaySize.x,io->DisplaySize.y,theme.width*scale,theme.height*scale,view.config);
+  (io->DisplaySize.x-16.0f)/number.layoutWidth,(io->DisplaySize.y-16.0f)/theme.height});
+ const auto anchor=HudAnchor(io->DisplaySize.x,io->DisplaySize.y,number.layoutWidth*scale,theme.height*scale,view.config);
  const auto xy=[=](float x,float y){return ImVec2(anchor.x+x*scale,anchor.y+y*scale);};
  const float fraction=std::clamp(static_cast<float>(view.fuel)/Capacity(view.config),0.f,1.f);
  const auto color=[opacity](HudColor c){return IM_COL32(c.r,c.g,c.b,static_cast<unsigned>(c.a*opacity));};
@@ -811,23 +812,30 @@ void __stdcall DrawHud(){
  const float x=custom?std::min(inset,std::max(2.f,(w-58.f)*.5f)):(nordic?7.f:10.f);
  const float y=custom?std::clamp(static_cast<float>(theme.textY),1.f,headerBottom-14.f):2.f;
  if(icon)PaintHudFlask(theme,x,y,view.lit,nordic,rect);
- const auto label=HudReadout((!custom||theme.showText)&&view.config.hudLabel,view.config.hudPercent,theme,view.lit,FuelPercent(view.fuel,view.config));
- const auto lo=xy(x+(icon?(nordic?20.f:13.f):0.f),y),hi=xy(w-3.f,headerBottom);
- if(label.empty()||hi.x<=lo.x||hi.y<=lo.y)return;
- if(clip)ImDrawListManager::PushClipRect(draw,lo,hi,true);
- if(GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddText_FontPtr")){
-  float font=std::min(13.f*scale,hi.y-lo.y);
-  if(GetMenuFrameworkFunction<FARPROC>("igGetFont")&&GetMenuFrameworkFunction<FARPROC>("ImFont_CalcTextSizeA")){
-   ImVec2 extent{};
-   if(auto* face=GetFont()){
-    GetMenuFrameworkFunction<void (*)(ImVec2*,ImFont*,float,float,float,const char*,const char*,const char**)>("ImFont_CalcTextSizeA")(&extent,face,font,100000.f,0.f,label.c_str(),nullptr,nullptr);
-    if(extent.x>0.f)font*=std::min(1.f,(hi.x-lo.x-.2f)/extent.x);
+ const auto textIn=[&](ImVec2 lo,ImVec2 hi,const std::string& label){
+  if(label.empty()||hi.x<=lo.x||hi.y<=lo.y)return;
+  if(clip)ImDrawListManager::PushClipRect(draw,lo,hi,true);
+  if(GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddText_FontPtr")){
+   float font=std::min(13.f*scale,hi.y-lo.y);
+   if(GetMenuFrameworkFunction<FARPROC>("igGetFont")&&GetMenuFrameworkFunction<FARPROC>("ImFont_CalcTextSizeA")){
+    ImVec2 extent{};
+    if(auto* face=GetFont()){
+     GetMenuFrameworkFunction<void (*)(ImVec2*,ImFont*,float,float,float,const char*,const char*,const char**)>("ImFont_CalcTextSizeA")(&extent,face,font,100000.f,0.f,label.c_str(),nullptr,nullptr);
+     if(extent.x>0.f)font*=std::min(1.f,(hi.x-lo.x-.2f)/extent.x);
+    }
    }
-  }
-  const ImVec4 fine(lo.x,lo.y,hi.x,hi.y);
-  if(font>=1.f)ImDrawListManager::AddText(draw,nullptr,font,lo,color(theme.label),label.c_str(),nullptr,0.f,&fine);
- }else if(clip&&scale>=.85f)ImDrawListManager::AddText(draw,lo,color(theme.label),label.c_str());
- if(clip)ImDrawListManager::PopClipRect(draw);
+   const ImVec4 fine(lo.x,lo.y,hi.x,hi.y);
+   if(font>=1.f)ImDrawListManager::AddText(draw,nullptr,font,lo,color(theme.label),label.c_str(),nullptr,0.f,&fine);
+  }else if(clip&&scale>=.85f)ImDrawListManager::AddText(draw,lo,color(theme.label),label.c_str());
+  if(clip)ImDrawListManager::PopClipRect(draw);
+ };
+ const auto title=HudReadout((!custom||theme.showText)&&view.config.hudLabel,false,theme,view.lit,0);
+ const float titleRight=view.config.hudPercent&&number.y<headerBottom?std::min(w-3.f,number.x-3.f):w-3.f;
+ textIn(xy(x+(icon?(nordic?20.f:13.f):0.f),y),xy(titleRight,headerBottom),title);
+ if(view.config.hudPercent){
+  const auto fuel=HudReadout(false,true,theme,view.lit,FuelPercent(view.fuel,view.config));
+  textIn(xy(number.x,number.y),xy(number.right,number.bottom),fuel);
+ }
 }
 
 void RegisterMenu(){
