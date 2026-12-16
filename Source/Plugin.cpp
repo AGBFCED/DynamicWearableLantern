@@ -278,19 +278,28 @@ void PlayActionSound(RE::PlayerCharacter* actor,ActionCue cue){
  if(auto* root=actor->Get3D(false))playingSound.SetObjectToFollow(root);
  playingSound.Play();
 }
+Clock::time_point lastEmptyNotification{};
+void NotifyEmptyFuel(){
+ Status("Lantern is empty. Refill it with Lantern Oil.");
+ const auto now=Clock::now();
+ if(lastEmptyNotification!=Clock::time_point{}&&now-lastEmptyNotification<std::chrono::milliseconds(700))return;
+ lastEmptyNotification=now;
+ // UTF-8 escaped independently of MSVC's source and execution code page.
+ RE::DebugNotification("\xEA\xB8\xB0\xEB\xA6\x84\xEC\x9D\xB4\x20\xEB\xB6\x80\xEC\xA1\xB1\xED\x95\xA9\xEB\x8B\x88\xEB\x8B\xA4\x2E");
+}
 void RequestAction(RE::PlayerCharacter* actor){
  if(action.active())return;
  if(livearm::Active()||gearGesture.has_value()||WornLantern(actor)!=lastLanternKind){deferredToggle=true;return;}
  bool lit,empty,autoRefill;int position;
  {std::scoped_lock g(lock);lit=state.lit;empty=!state.fuel;autoRefill=state.config.autoRefill;position=state.config.position;}
- if(!lit&&empty&&!autoRefill){Status("Lantern is empty. Refill it with Lantern Oil.");return;}
+ if(!lit&&empty&&!autoRefill){NotifyEmptyFuel();return;}
  if(!lit&&empty){
   auto* data=RE::TESDataHandler::GetSingleton();
   auto* oil=data?data->LookupForm<RE::TESObjectMISC>(oilLocal,plugin):nullptr;
   if(!oil){Status("Lantern Oil form missing.");return;}
   const auto inventory=actor->GetInventoryCounts([&](RE::TESBoundObject& item){return &item==oil;});
   const auto it=inventory.find(oil);
-  if(it==inventory.end()||it->second<=0){Status("No Lantern Oil in inventory.");return;}
+  if(it==inventory.end()||it->second<=0){NotifyEmptyFuel();return;}
  }
  const auto cue=lit?ActionCue::Snuff:ActionCue::Ignite;
  action.begin(cue,Millis(Clock::now()));actionPending=true;
@@ -320,7 +329,7 @@ bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
  if(cue==ActionCue::Ignite){
   bool empty,autoRefill;
   {std::scoped_lock g(lock);empty=!state.fuel;autoRefill=state.config.autoRefill;}
-  if(empty&&(!autoRefill||!Refill(actor,false))){Status("Lantern is empty. Refill it with Lantern Oil.");return false;}
+  if(empty&&(!autoRefill||!Refill(actor,false))){NotifyEmptyFuel();return false;}
  }
  {
   std::scoped_lock g(lock);
@@ -733,7 +742,8 @@ void __stdcall Render(){
  if(Button("HUD Always"))draft.hudMode=Always;
  SameLine();if(Button("HUD Events"))draft.hudMode=EventOnly;
  SameLine();if(Button("HUD Off"))draft.hudMode=Off;
- const char* modes[]={"HUD always visible while worn","HUD on equip, refill, ON / OFF and below 30%","HUD hidden"};
+ SameLine();if(Button("HUD While Lit"))draft.hudMode=WhileLit;
+ const char* modes[]={"HUD always visible while worn","HUD on equip, refill, ON / OFF and below 30%","HUD hidden","HUD always visible while the lantern is lit"};
  TextUnformatted(modes[Normalize(draft).hudMode]);
  SliderInt("Event HUD duration (seconds)",&draft.hudSeconds,1,30);
  const bool xChanged=SliderInt("HUD horizontal position",&draft.hudX,0,100,"%d%%");
@@ -782,7 +792,7 @@ void __stdcall DrawHud(){
  Session view;HudTheme theme;float opacity=1.0f;const bool preview=menuOpen.load()&&previewHud.load();
  {
   std::scoped_lock g(lock);
-  if(!preview&&(menuOpen.load()||!ready.load()||!ShowHud(state.config,equipped,hudPlayable,Clock::now()<hudUntil)))return;
+  if(!preview&&(menuOpen.load()||!ready.load()||!ShowHud(state.config,equipped,hudPlayable,Clock::now()<hudUntil,state.lit)))return;
   view=state;theme=ResizeFuelGauge(HudThemeFor(view.config.hudStyle),view.config.hudLength,view.config.hudHeight);
   if(!preview&&view.config.hudMode==EventOnly)opacity=EventOpacity(
    std::chrono::duration_cast<std::chrono::milliseconds>(hudUntil-Clock::now()).count());
@@ -883,7 +893,7 @@ void RegisterMenu(){
 }
 void ResetTransient(){
  cameraTrace.close();cameraTraceRequested=false;livearm::traceGrip=false;priorTracedClone=nullptr;
- FlushSettings(true);previewHud=false;livearm::SetHold(nullptr,false);
+ FlushSettings(true);lastEmptyNotification={};previewHud=false;livearm::SetHold(nullptr,false);
  StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;lastFlameKind=-2;lastFlameLit=false;flameNextCheck={};flameStatus=FlameStatus::NoLantern;
  mountAttemptKind=mountAttemptPosition=-1;mountFeedback=MountFeedback::Unworn;
  ++generation;ready=false;menuOpen=false;pending=false;needsRefresh=false;refillRequested=false;

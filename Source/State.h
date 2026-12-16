@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string_view>
 namespace dwl {
-enum HudMode { Always, EventOnly, Off };
+enum HudMode { Always=0, EventOnly=1, Off=2, WhileLit=3 };
 enum HudStyle { VanillaHud, NordicHud };
 struct Settings {
  int position=0, hotkey=38, burnMinutes=30;
@@ -21,7 +21,7 @@ constexpr Settings Normalize(Settings s) {
  if(s.position<0||s.position>2)s.position=0;
  if(s.hotkey<2||s.hotkey>255)s.hotkey=38;
  s.burnMinutes=std::clamp(s.burnMinutes,1,180);
- if(s.hudMode<Always||s.hudMode>Off)s.hudMode=EventOnly;
+ if(s.hudMode<Always||s.hudMode>WhileLit)s.hudMode=EventOnly;
  if(s.hudStyle<VanillaHud||s.hudStyle>NordicHud)s.hudStyle=VanillaHud;
  s.hudScale=std::clamp(s.hudScale,25,200);
  s.hudLength=std::clamp(s.hudLength,30,250);s.hudHeight=std::clamp(s.hudHeight,25,300);
@@ -31,8 +31,8 @@ constexpr Settings Normalize(Settings s) {
  return s;
 }
 constexpr std::uint32_t Capacity(Settings s){return Normalize(s).burnMinutes*60000u;}
-constexpr bool ShowHud(Settings s,bool equipped,bool playable,bool event){
- return equipped&&playable&&(s.hudMode==Always||(s.hudMode==EventOnly&&event));
+constexpr bool ShowHud(Settings s,bool equipped,bool playable,bool event,bool lit){
+ return equipped&&playable&&(s.hudMode==Always||(s.hudMode==EventOnly&&event)||(s.hudMode==WhileLit&&lit));
 }
 struct ScreenPoint {float x,y;};
 constexpr ScreenPoint HudAnchor(float screenWidth,float screenHeight,float cardWidth,float cardHeight,Settings s){
