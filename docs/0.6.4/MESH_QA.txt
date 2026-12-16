@@ -1,0 +1,14 @@
+Nordic/BackRight_OFF.nif: 5512 triangles; unique authored body, atlas, slot and flame verified
+Nordic/BackRight_ON.nif: 5516 triangles; unique authored body, atlas, slot and flame verified
+Nordic/FrontRight_OFF.nif: 5512 triangles; unique authored body, atlas, slot and flame verified
+Nordic/FrontRight_ON.nif: 5516 triangles; unique authored body, atlas, slot and flame verified
+Nordic/FrontLeft_OFF.nif: 5512 triangles; unique authored body, atlas, slot and flame verified
+Nordic/FrontLeft_ON.nif: 5516 triangles; unique authored body, atlas, slot and flame verified
+Nordic/World_OFF.nif: 3736 triangles; unique authored body, atlas, slot and flame verified
+DWL_Lantern_BackRight_OFF.nif: 5796 triangles; unique authored body, atlas, slot and flame verified
+DWL_Lantern_BackRight_ON_MaterialTest.nif: 5800 triangles; unique authored body, atlas, slot and flame verified
+DWL_Lantern_FrontRight_OFF.nif: 5796 triangles; unique authored body, atlas, slot and flame verified
+DWL_Lantern_FrontRight_ON.nif: 5800 triangles; unique authored body, atlas, slot and flame verified
+DWL_Lantern_FrontLeft_OFF.nif: 5796 triangles; unique authored body, atlas, slot and flame verified
+DWL_Lantern_FrontLeft_ON.nif: 5800 triangles; unique authored body, atlas, slot and flame verified
+Imperial/World_OFF.nif: 4020 triangles; unique authored body, atlas, slot and flame verified
