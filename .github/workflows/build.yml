@@ -1,7 +1,7 @@
 name: DWL Windows DLL build
 on:
   push:
-    branches: [main, dwl-integrated, dwl-ci-mount-preview-058, dwl-ci-059, dwl-ci-060, dwl-ci-063, dwl-ci-067]
+    branches: [main, dwl-integrated, dwl-ci-mount-preview-058, dwl-ci-059, dwl-ci-060, dwl-ci-063, dwl-ci-067, dwl-ci-067-retry]
   workflow_dispatch:
 concurrency:
   group: dwl-native-${{ github.ref }}
@@ -27,7 +27,7 @@ jobs:
         with:
           path: C:/dwl-vcpkg-cache
           key: dwl-vcpkg-win2022-release-v1-${{ hashFiles('Source/vcpkg*.json', 'Source/triplets/*.cmake') }}
-      - name: Configure and install Release dependencies
+      - name: Fetch SKSE Menu Framework headers
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -38,6 +38,17 @@ jobs:
           git clone --depth 1 https://github.com/QTR-Modding/SKSE-Menu-Framework-3-API.git SMF_API
           $header = (Get-ChildItem SMF_API -Recurse -Filter SKSEMenuFramework.h | Select-Object -First 1).DirectoryName
           if (!$header) { throw 'SKSEMenuFramework.h not found' }
+          "SMF_HEADER_DIR=$header" >> $env:GITHUB_ENV
+      - name: Configure and install Release dependencies
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $v = $env:VCPKG_INSTALLATION_ROOT
+          if (!$v) { $v = 'C:/vcpkg' }
+          $header = $env:SMF_HEADER_DIR
+          if (!$header) { throw 'SKSE Menu Framework headers not set' }
           cmake -S Source -B build-native -G "Visual Studio 17 2022" -A x64 "-DCMAKE_TOOLCHAIN_FILE=$v/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=x64-windows-static-md-release" "-DVCPKG_OVERLAY_TRIPLETS=$PWD/Source/triplets" "-DSMF_HEADER_DIR=$header"
       - name: Save compiled dependencies before plugin build
         if: steps.cache.outputs.cache-hit != 'true'
