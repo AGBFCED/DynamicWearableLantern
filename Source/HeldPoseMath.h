@@ -59,10 +59,10 @@ inline bool ClearTorso(V p,V q,float side,float front){
 struct Route{Reach bones{};float side{},front{};};
 inline Route FrontRoute(V shoulder,V left,V flame,float a,float b,float t,bool snuff){
  if(!(a>1.f&&b>1.f&&shoulder.x-left.x>a*.3f))return {};
- const float side=shoulder.x-a*.075f,front=std::max(shoulder.y,left.y)+a*.34f;
- const V approach{shoulder.x+a*.30f,front+a*.25f,shoulder.z-a*.50f};
+ const float side=shoulder.x-a*.075f,front=std::max(shoulder.y,left.y)+a*.26f;
+ const V approach{shoulder.x+a*.15f,front+a*.43f,shoulder.z-a*.65f};
  const V goal{flame.x+(snuff?std::sin(t*6.2831853f)*a*.12f:0.f),std::max(flame.y,front+a*.20f),flame.z};
- const float across=Ease(std::min(t,1.f-t)/.29f);
+ const float across=Ease((std::min(t,1.f-t)-.09f)/.26f);
  for(float fraction:{1.f,.84f,.68f,.52f,.36f,.20f,0.f}){
   const auto reach=ReachGoal(shoulder,approach+(goal-approach)*(across*fraction),{.85f,1.f,-.35f},a,b);
   const auto elbow=shoulder+reach.upper,wrist=elbow+reach.lower;
@@ -70,5 +70,16 @@ inline Route FrontRoute(V shoulder,V left,V flame,float a,float b,float t,bool s
    return {reach,side,front};
  }
  return {};
+}
+struct GripPose{ M rotation{};V translation{};bool valid{};};
+inline GripPose FitCrown(V parentOrigin,const M& parent,float parentScale,float gripScale,V worldPalm,V worldCross){
+ worldCross.z=0;
+ const auto x=UnitV(worldCross),y=V{0,0,1},z=UnitV(Cross(x,y));
+ if(Dot(x,x)<.5f||Dot(z,z)<.5f||!(parentScale>.25f&&parentScale<4.f&&gripScale>.25f&&gripScale<4.f))return {};
+ const auto a=ToLocal(parent,x),b=ToLocal(parent,y),c=ToLocal(parent,z);
+ const M r{{{{a.x,b.x,c.x}},{{a.y,b.y,c.y}},{{a.z,b.z,c.z}}}};
+ const auto palm=ToLocal(parent,worldPalm-parentOrigin)*(1.f/parentScale);
+ const auto trans=palm-Apply(r,V{4.f,3.40f,2.f}*gripScale);
+ return {r,trans,std::isfinite(Len(trans))};
 }
 }

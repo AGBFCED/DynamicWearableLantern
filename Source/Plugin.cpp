@@ -549,6 +549,7 @@ void Tick(){
  livearm::Maintain(p->Get3D(false),animSafe,now);
  const bool wristOnly=IsHeldKind(kind)&&!animSafe&&WristOnlyWhileDrawn(p);
  RE::NiNode* heldShield=nullptr;
+ RE::NiNode* heldGrip=nullptr;
  std::optional<RE::NiPoint3> heldFlame;
  if(IsHeldKind(kind)&&(animSafe||wristOnly)){
   auto* heldClone=FindHeldClone(p,Form<RE::TESObjectARMO>(PresentationArmor(kind)),
@@ -560,12 +561,14 @@ void Tick(){
     auto* n=mount.bone;
     for(unsigned depth=0;n&&depth<24;++depth,n=n->parent){
      const char* name=n->name.c_str();
+     if(name&&std::string_view(name)=="DWL_Held_Grip")heldGrip=n;
      if(name&&std::string_view(name)=="SHIELD"){heldShield=n;break;}
     }
    }
   }
  }
- livearm::SetHold(p->Get3D(false),IsHeldKind(kind)&&(animSafe||wristOnly),heldShield,heldFlame?&*heldFlame:nullptr,wristOnly);
+ if(!heldShield||!heldGrip||heldGrip->parent!=heldShield)heldGrip=nullptr;
+ livearm::SetHold(p->Get3D(false),IsHeldKind(kind)&&(animSafe||wristOnly),heldShield,heldFlame?&*heldFlame:nullptr,wristOnly,heldGrip);
  AdvanceAction(p,canChange,now);
  lastLanternKind=kind;
  if(modelChanged||pending.load()||needsRefresh.load())Apply();
@@ -746,6 +749,7 @@ void __stdcall DrawHud(){
   std::scoped_lock g(lock);
   if(!preview&&(menuOpen.load()||!ready.load()||!ShowHud(state.config,equipped,hudPlayable,Clock::now()<hudUntil)))return;
   view=state;theme=ResizeFuelGauge(HudThemeFor(view.config.hudStyle,hudTheme),view.config.hudLength,view.config.hudHeight);
+  if(view.config.hudStyle==CustomHud)theme=ReserveCustomHudHeader(theme);
   if(!preview&&view.config.hudMode==EventOnly)opacity=EventOpacity(
    std::chrono::duration_cast<std::chrono::milliseconds>(hudUntil-Clock::now()).count());
  }
@@ -760,61 +764,72 @@ void __stdcall DrawHud(){
  const auto xy=[=](float x,float y){return ImVec2(anchor.x+x*scale,anchor.y+y*scale);};
  const float fraction=std::clamp(static_cast<float>(view.fuel)/Capacity(view.config),0.f,1.f);
  const auto color=[opacity](HudColor c){return IM_COL32(c.r,c.g,c.b,static_cast<unsigned>(c.a*opacity));};
- const auto labelAt=[&](float x,float y,HudColor ink,const std::string& label){
-  if(GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddText_FontPtr"))
-   ImDrawListManager::AddText(draw,nullptr,13.f*scale,xy(x,y),color(ink),label.c_str());
-  else
-   ImDrawListManager::AddText(draw,xy(x,y),color(ink),label.c_str());
- };
  const auto rect=[&](float x1,float y1,float x2,float y2,HudColor c,float r){
-  ImDrawListManager::AddRectFilled(draw,xy(x1,y1),xy(x2,y2),color(c),r*scale,0);
+  if(x2>x1&&y2>y1)ImDrawListManager::AddRectFilled(draw,xy(x1,y1),xy(x2,y2),color(c),r*scale,0);
  };
- if(view.config.hudStyle!=CustomHud){
-  if(view.config.hudStyle==NordicHud){
-   const auto g=BuildNordicMeter(theme,fraction);
-   if(GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddPolyline")&&GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddConvexPolyFilled")){
-    std::array<ImVec2,6> edge{};
-    for(std::size_t i=0;i<edge.size();++i)edge[i]=xy(g.frame[i].x,g.frame[i].y);
-    if(g.count>=3){
-     std::array<ImVec2,8> oil{};
-     for(int i=0;i<g.count;++i)oil[i]=xy(g.fuel[i].x,g.fuel[i].y);
-     const int first=draw->VtxBuffer.Size;
-     ImDrawListManager::AddConvexPolyFilled(draw,oil.data(),g.count,color(theme.fill));
-     if(GetMenuFrameworkFunction<FARPROC>("igShadeVertsLinearColorGradientKeepAlpha"))
-      ShadeVertsLinearColorGradientKeepAlpha(draw,first,draw->VtxBuffer.Size,xy(0,g.interior[1].y),xy(0,g.interior[4].y),
-       color({248,208,97,255}),color({177,124,34,255}));
-    }
-    ImDrawListManager::AddPolyline(draw,edge.data(),static_cast<int>(edge.size()),color(theme.frame),ImDrawFlags_Closed,std::max(.75f,1.5f*scale));
-   }else PaintNordicScan(g,theme.frame,theme.fill,std::max(.25f,.55f/scale),rect);
-  }else PaintPresetFuel(view.config.hudStyle,theme,fraction,view.lit,rect);
-  const auto label=HudReadout(view.config.hudLabel,view.config.hudPercent,theme,view.lit,FuelPercent(view.fuel,view.config));
-  const float labelX=view.config.hudStyle==NordicHud?static_cast<float>(theme.padding):25.f;
-  if(!label.empty()){
-   labelAt(labelX+1,3,HudColor{0,0,0,230},label);
-   labelAt(labelX,2,theme.label,label);
+ const auto gradient=[&](float x1,float y1,float x2,float y2,HudColor u,HudColor d){
+  if(x2<=x1||y2<=y1)return;
+  if(GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddRectFilledMultiColor"))
+   ImDrawListManager::AddRectFilledMultiColor(draw,xy(x1,y1),xy(x2,y2),color(u),color(u),color(d),color(d));
+  else rect(x1,y1,x2,y2,u,0);
+ };
+ const bool custom=view.config.hudStyle==CustomHud,nordic=view.config.hudStyle==NordicHud;
+ const bool clip=GetMenuFrameworkFunction<FARPROC>("ImDrawList_PushClipRect")&&GetMenuFrameworkFunction<FARPROC>("ImDrawList_PopClipRect");
+ const float w=static_cast<float>(theme.width),top=static_cast<float>(theme.barY),bottom=top+theme.barHeight;
+ const float headerBottom=top-(nordic?3.f:2.f);
+ const float inset=std::max(static_cast<float>(theme.padding),theme.border+1.f);
+ if(nordic){
+  const auto cap=[&](MeterPoint tip,MeterPoint upper,MeterPoint lower,HudColor ink){
+   if(GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddTriangleFilled")){
+    if(tip.x>upper.x)std::swap(upper,lower);
+    ImDrawListManager::AddTriangleFilled(draw,xy(tip.x,tip.y),xy(upper.x,upper.y),xy(lower.x,lower.y),color(ink));return;
+   }
+   const float step=std::max(.25f,.55f/scale);
+   for(float y=upper.y;y<lower.y;y+=step){
+    const float z=std::min(y+step,lower.y);
+    const float x=tip.x+(upper.x-tip.x)*std::abs((y+z)*.5f-tip.y)/(tip.y-upper.y);
+    rect(std::min(x,upper.x),y,std::max(x,upper.x),z,ink,0);
+   }
+  };
+  PaintNordicFuel(theme,BuildNordicMeter(theme,fraction),rect,cap,gradient);
+ }else if(!custom)PaintVanillaFuel(theme,fraction,rect,gradient);
+ else{
+  const float b=theme.border,titleBottom=std::max(0.f,top-1.f);
+  if(b>0&&titleBottom>b)rect(0,0,w,titleBottom,theme.frame,static_cast<float>(theme.radius));
+  if(titleBottom>b*2.f)rect(b,b,w-b,titleBottom-b,theme.card,std::max(0.0f,theme.radius-b));
+  const float right=inset+(w-2.0f*inset)*fraction;
+  const auto c=fraction<.2f?theme.warning:theme.fill;
+  if(fraction>0.f&&w>2.f*inset){
+   if(clip){
+    ImDrawListManager::PushClipRect(draw,xy(inset,top),xy(right,bottom),true);
+    rect(inset,top,w-inset,bottom,c,static_cast<float>(theme.barRadius));
+    ImDrawListManager::PopClipRect(draw);
+   }else rect(inset,top,right,bottom,c,0);
   }
-  return;
  }
- const auto b=static_cast<float>(theme.border),w=static_cast<float>(theme.width);
- const auto inset=std::max(static_cast<float>(theme.padding),b+1.0f);
- const auto top=static_cast<float>(theme.barY),bottom=top+theme.barHeight;
- // Custom retains its title backdrop; the gauge row has no empty paint.
- const auto titleBottom=std::max(0.f,top-1.f);
- if(b>0&&titleBottom>b)rect(0,0,w,titleBottom,theme.frame,static_cast<float>(theme.radius));
- if(titleBottom>b*2.f)rect(b,b,w-b,titleBottom-b,theme.card,std::max(0.0f,theme.radius-b));
- if(fraction>0.0f)rect(inset,top,inset+(w-2.0f*inset)*fraction,bottom,
-  fraction<0.2f?theme.warning:theme.fill,static_cast<float>(theme.barRadius));
- const auto y=static_cast<float>(theme.textY);
- if(theme.icon){
-  rect(inset+3,y+1,inset+8,y+4,theme.frame,1);
-  rect(inset,y+4,inset+11,y+13,theme.frame,2);
-  rect(inset+2,y+6,inset+9,y+11,view.lit?theme.fill:theme.track,1);
- }
- const auto label=HudReadout(theme.showText&&view.config.hudLabel,view.config.hudPercent,theme,view.lit,FuelPercent(view.fuel,view.config));
- if(!label.empty()){
-  labelAt(inset+(theme.icon?16.0f:0.0f),y,theme.label,label);
- }
+ const bool icon=!custom||theme.icon;
+ const float x=custom?std::min(inset,std::max(2.f,(w-58.f)*.5f)):(nordic?7.f:10.f);
+ const float y=custom?std::clamp(static_cast<float>(theme.textY),1.f,headerBottom-14.f):2.f;
+ if(icon)PaintHudFlask(theme,x,y,view.lit,nordic,rect);
+ const auto label=HudReadout((!custom||theme.showText)&&view.config.hudLabel,view.config.hudPercent,theme,view.lit,FuelPercent(view.fuel,view.config));
+ const auto lo=xy(x+(icon?(nordic?20.f:13.f):0.f),y),hi=xy(w-3.f,headerBottom);
+ if(label.empty()||hi.x<=lo.x||hi.y<=lo.y)return;
+ if(clip)ImDrawListManager::PushClipRect(draw,lo,hi,true);
+ if(GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddText_FontPtr")){
+  float font=std::min(13.f*scale,hi.y-lo.y);
+  if(GetMenuFrameworkFunction<FARPROC>("igGetFont")&&GetMenuFrameworkFunction<FARPROC>("ImFont_CalcTextSizeA")){
+   ImVec2 extent{};
+   if(auto* face=GetFont()){
+    GetMenuFrameworkFunction<void (*)(ImVec2*,ImFont*,float,float,float,const char*,const char*,const char**)>("ImFont_CalcTextSizeA")(&extent,face,font,100000.f,0.f,label.c_str(),nullptr,nullptr);
+    if(extent.x>0.f)font*=std::min(1.f,(hi.x-lo.x-.2f)/extent.x);
+   }
+  }
+  const ImVec4 fine(lo.x,lo.y,hi.x,hi.y);
+  if(font>=1.f)ImDrawListManager::AddText(draw,nullptr,font,lo,color(theme.label),label.c_str(),nullptr,0.f,&fine);
+ }else if(clip&&scale>=.85f)ImDrawListManager::AddText(draw,lo,color(theme.label),label.c_str());
+ if(clip)ImDrawListManager::PopClipRect(draw);
 }
+
 void RegisterMenu(){
  if(!SKSEMenuFramework::IsInstalled()||!GetMenuFrameworkModule())return;
  if(!GetMenuFrameworkFunction<SKSEMenuFramework::Model::RegisterEventFuction>("RegisterEventPriority")||!GetMenuFrameworkFunction<SKSEMenuFramework::Model::AddSectionItemFunction>("AddSectionItem")){Status("Unsupported Menu Framework API.");return;}
