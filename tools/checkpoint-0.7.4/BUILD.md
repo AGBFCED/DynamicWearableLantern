@@ -1,0 +1,1 @@
+Use exact pinned Source commit and Windows artifact from ci.json (main/Source is legacy). Run the three host checks against the pinned headers; run pack.py using the verified 0.7.3 base ZIP. The new archive changes the DLL and documentation only, with all NIF, ESP, SMP and settings files byte-identical. In-game grip/rendering and weapon-draw visibility remain unverified.

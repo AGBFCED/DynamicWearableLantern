@@ -1,0 +1,3 @@
+PASS 54 HUD cases: stationary caps/frame, rectangular fuel only, icon in header, Vanilla and Custom layout.
+PASS 17010 synthetic right-arm samples, 17010 admissible, 782 cross-body front reaches; 41 wrist gravity directions
+PASS 10000 pose fits; crown distance error 6.10352e-05 units.
