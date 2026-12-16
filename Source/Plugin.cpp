@@ -401,9 +401,9 @@ Clock::time_point cameraTraceStart{},cameraTraceNext{};
 RE::NiAVObject* priorTracedClone{}; // compare identity only; never dereference a previous object
 unsigned traceCloneEpoch{};
 template<class Main>
-RE::NiCamera* TraceWorldCamera(){
+auto TraceWorldCamera(){
  if constexpr(requires{ Main::WorldRootCamera(); })return Main::WorldRootCamera();
- return nullptr;
+ else return static_cast<RE::NiCamera*>(nullptr);
 }
 template<class Camera>
 int TraceFrustum(Camera* c,RE::NiAVObject* obj){

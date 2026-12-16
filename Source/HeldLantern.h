@@ -14,5 +14,18 @@ constexpr std::uint32_t PresentationAddon(int id){
  return ValidPresentation(id)?(IsHeldKind(id)?kHeldAddonLocal+HeldFamily(id):lanternFamilies[id].addon):0u;
 }
 constexpr int PresentationRig(int id){return IsHeldKind(id)?2:LanternRig(id);}
+inline constexpr std::string_view kHeldGripName="DWL_Held_Grip";
+constexpr bool IsHeldGripName(std::string_view n){
+ if(n==kHeldGripName)return true;
+ constexpr std::string_view prefix="hdtSSEPhysics_AutoRename_Armor_";
+ if(!n.starts_with(prefix))return false;
+ n.remove_prefix(prefix.size());
+ if(n.size()!=9+kHeldGripName.size()||n[8]!=' '||n.substr(9)!=kHeldGripName)return false;
+ for(unsigned i=0;i<8;++i){
+  const auto ch=n[i];
+  if(!((ch>='0'&&ch<='9')||(ch>='A'&&ch<='F')||(ch>='a'&&ch<='f')))return false;
+ }
+ return true;
+}
 constexpr int kHeldArmPosition=3,kHeldActionPosition=4;
 }
