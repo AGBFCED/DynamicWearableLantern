@@ -1,0 +1,1 @@
+3600 reachable and clamped goals preserve arm segment lengths; timing neutral endpoints; held action uses right chain.

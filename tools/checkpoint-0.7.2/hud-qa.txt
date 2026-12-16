@@ -1,0 +1,1 @@
+108 preset render cases: independent length/height, exact 0.7.0 Nordic default, no pixels over depleted segment, and readout independent

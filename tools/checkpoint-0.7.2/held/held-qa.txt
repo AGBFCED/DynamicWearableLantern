@@ -1,0 +1,28 @@
+Imperial/ON
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
+Imperial/OFF
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
+Nordic/ON
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
+Nordic/OFF
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
+Dunmer/ON
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
+Dunmer/OFF
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
+Altmer/ON
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
+Altmer/OFF
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
+Dwemer/ON
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
+Dwemer/OFF
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
+Khajiit/ON
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
+Khajiit/OFF
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
+Argonian/ON
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
+Argonian/OFF
+PASS held SHIELD reference, independent SMP bones, UV, bind, animated flame; no runtime activation
