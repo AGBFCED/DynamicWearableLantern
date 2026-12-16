@@ -1,0 +1,7 @@
+Nordic/BackRight_OFF.nif: 4664 triangles; unique authored body, atlas, slot and flame verified
+Nordic/BackRight_ON.nif: 4668 triangles; unique authored body, atlas, slot and flame verified
+Nordic/FrontRight_OFF.nif: 4664 triangles; unique authored body, atlas, slot and flame verified
+Nordic/FrontRight_ON.nif: 4668 triangles; unique authored body, atlas, slot and flame verified
+Nordic/FrontLeft_OFF.nif: 4664 triangles; unique authored body, atlas, slot and flame verified
+Nordic/FrontLeft_ON.nif: 4668 triangles; unique authored body, atlas, slot and flame verified
+Nordic/World_OFF.nif: 2888 triangles; unique authored body, atlas, slot and flame verified
