@@ -395,6 +395,62 @@ void PreviewMount(RE::PlayerCharacter* p,Clock::time_point now){
  UpdateEmbeddedFlame(p,kind,lit,now);
  SyncLight(p,kind);
 }
+std::atomic_bool cameraTraceRequested{false};
+std::ofstream cameraTrace;
+Clock::time_point cameraTraceStart{},cameraTraceNext{};
+void TraceCamera(RE::PlayerCharacter* actor,int kind,Clock::time_point now){
+ if(cameraTraceRequested.exchange(false)){
+  cameraTrace.close();cameraTrace.clear();
+  if(auto folder=SKSE::log::log_directory()){
+   cameraTrace.open(*folder/"DWL-camera.csv",std::ios::out|std::ios::trunc);
+   if(cameraTrace){
+    cameraTrace<<"ms,view,kind,matched_clone,opaque_shapes,culled_shapes,nearest_bound_center,nearest_bound_surface\n";
+    cameraTraceStart=now;cameraTraceNext={};
+   }
+  }
+  if(!cameraTrace)Status("Camera trace could not be opened.");
+ }
+ if(!cameraTrace.is_open()||now<cameraTraceNext)return;
+ if(now-cameraTraceStart>=std::chrono::seconds(12)){
+  cameraTrace.close();Status("Camera trace saved: SKSE/DWL-camera.csv");return;
+ }
+ cameraTraceNext=now+std::chrono::milliseconds(120);
+ auto* camera=RE::PlayerCamera::GetSingleton();
+ auto* root=camera?camera->cameraRoot.get():nullptr;
+ if(!actor||!root)return;
+ RE::NiAVObject* clone=nullptr;
+ if(ValidPresentation(kind))clone=FindHeldClone(actor,Form<RE::TESObjectARMO>(PresentationArmor(kind)),
+  Form<RE::TESObjectARMA>(PresentationAddon(kind)));
+ const auto eye=root->world.translate;
+ float center=1e9f,surface=1e9f;
+ int shapes=0,culled=0;
+ const auto seek=[&](auto&& self,RE::NiAVObject* obj,bool hidden,unsigned depth)->void{
+  if(!obj||depth>48)return;
+  hidden|=obj->GetAppCulled();
+  if(auto* n=obj->AsNode()){
+   for(const auto& ch:n->GetChildren())self(self,ch.get(),hidden,depth+1);
+   return;
+  }
+  const char* name=obj->name.c_str();
+  if(!obj->AsGeometry()||!name||EmbeddedFlameKind(name)>=0)return;
+  ++shapes;if(hidden)++culled;
+  const auto b=obj->worldBound;
+  const auto diff=b.center-eye;
+  const float dist=std::sqrt(diff.x*diff.x+diff.y*diff.y+diff.z*diff.z);
+  if(std::isfinite(dist)&&std::isfinite(b.radius)&&b.radius>=0.f){
+   center=std::min(center,dist);surface=std::min(surface,dist-b.radius);
+  }
+ };
+ if(clone){
+  bool parentHidden=false;auto* par=clone->parent;
+  for(unsigned i=0;par&&i<36;++i,par=par->parent)parentHidden|=par->GetAppCulled();
+  seek(seek,clone,parentHidden,0);
+ }
+ const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-cameraTraceStart).count();
+ cameraTrace<<ms<<','<<(camera->IsInFirstPerson()?"first":"third_or_other")<<','<<kind<<','<<(clone?1:0)
+  <<','<<shapes<<','<<culled<<','<<(center<1e8f?center:-999.f)<<','<<(surface<1e8f?surface:-999.f)<<'\n';
+ cameraTrace.flush();
+}
 void Tick(){
  FlushSettings();
  auto* p=RE::PlayerCharacter::GetSingleton();
@@ -477,6 +533,7 @@ void Tick(){
  bool visualLit;{std::scoped_lock g(lock);visualLit=worn&&state.lit;}
  UpdateEmbeddedFlame(p,kind,visualLit,now);
  SyncLight(p,kind);
+ TraceCamera(p,kind,now);
  if(gearGesture){
   const auto cue=*gearGesture;
   if(now>=cue.expires||cue.kind!=kind)DropGearGesture();
@@ -618,6 +675,7 @@ void __stdcall Render(){
  if(Button("Reload HUD style")){ReloadHudTheme();previewHud=true;}
  bool styleLoaded;{std::scoped_lock g(lock);styleLoaded=loadedHudTheme;}
  if(draft.hudStyle==CustomHud)TextUnformatted(styleLoaded?"Custom theme: SKSE/Plugins/DWL_HUD.ini":"Custom theme: defaults (DWL_HUD.ini missing, empty or too large)");
+ if(Button("Record 12s camera trace")){cameraTraceRequested=true;Status("Close menu and zoom now. Trace: SKSE/DWL-camera.csv");}
  if(Button("Refill with one Lantern Oil")){refillRequested=true;Status("Close the menu to refill.");}
  if(Button("Restore defaults"))draft=Settings{};
  if(draft!=active.config)ChangeConfig(draft);
@@ -719,6 +777,7 @@ void RegisterMenu(){
  SKSEMenuFramework::SetSection("Dynamic Wearable Lantern");SKSEMenuFramework::AddSectionItem("Lantern settings",Render);
 }
 void ResetTransient(){
+ cameraTrace.close();cameraTraceRequested=false;
  FlushSettings(true);previewHud=false;livearm::SetHold(nullptr,false);
  StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;lastFlameKind=-2;lastFlameLit=false;flameNextCheck={};flameStatus=FlameStatus::NoLantern;
  mountAttemptKind=mountAttemptPosition=-1;mountFeedback=MountFeedback::Unworn;
