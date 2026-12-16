@@ -1,0 +1,11 @@
+DWL_Lantern.xml 351 poses: closed rings remain linked; minimum sampled wire gap 0.3571
+DWL_NordicLantern.xml 351 poses: closed rings remain linked; minimum sampled wire gap 0.3571
+Lid -3.76 lower link and upper eye interlock; sampled wire gap 0.2042
+Lid -3.147 lower link and upper eye interlock; sampled wire gap 0.1052
+Lid -4.601 lower link and upper eye interlock; sampled wire gap 0.1665
+Lid -4.065 lower link and upper eye interlock; sampled wire gap 0.0732
+Lid -2.918 lower link and upper eye interlock; sampled wire gap 0.178
+Lid -5.194 lower link and upper eye interlock; sampled wire gap 0.1434
+Lid -4.025 lower link and upper eye interlock; sampled wire gap 0.1917
+HUD: strict crossing, no repeat below 30%, post-refill rearm, original fade; INI BOM, invalid colors and bounds. Flicker 0.905554..1.0939 in 12,000 samples.
+MerchantStock.h actual mock PASS: general misc and Lucan gold fallback, qualifying mod vendor; prevents duplicate shared chests, skips invalid/non-vendor/personal/no-respawn containers. No on-disk COBJ or LVLI changes from the test.

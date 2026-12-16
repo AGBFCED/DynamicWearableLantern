@@ -1,0 +1,2 @@
+# 0.6.3 제작 도구
+현재 DLL은 [고정 소스](https://github.com/Hantoosa/DynamicWearableLantern/tree/e2d3864181a309225c429cf21568b3da9f72e339/Source)의 [Windows 빌드](https://github.com/Hantoosa/DynamicWearableLantern/actions/runs/49727741487)에서 가져왔다. 키링 모델 생성은 0.6.2의 art 폴더와 기존 0.5.9 NIF, 0.6.2 텍스처를 사용한다. `polish.cpp`를 Nifly + C++17로 컴파일하고 `./keyring ../d610-model/base art overlay`를 실행한다. `test_keyring.py`는 기존 XML 각 제한과 링 맞물림을 확인한다. 이전 ESP에 `update_recipe.py`를 적용하고 `package.py`는 검증 결과, CI 해시 및 ZIP 원본을 사용한다.
