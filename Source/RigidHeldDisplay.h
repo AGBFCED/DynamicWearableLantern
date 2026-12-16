@@ -1,6 +1,9 @@
 #pragma once
-#include <RE/B/BSModelDB.h>
 #include <RE/Skyrim.h>
+#ifndef DWL_RIGID_HOST_TEST
+#include <REL/Relocation.h>
+#endif
+#include <cstdint>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -44,8 +47,21 @@ class RigidHeldDisplay {
  static RE::NiPointer<RE::NiNode> Asset(int family,unsigned part){
   auto path=std::string("DWL\\Held\\")+familyNames[family]+(part?"\\Display_Swing.nif":"\\Display_Anchor.nif");
   RE::NiPointer<RE::NiNode> model;
-  const auto result=RE::BSModelDB::Demand(path.c_str(),model,RE::BSModelDB::DBTraits::ArgsType{});
-  if(result!=RE::BSResource::ErrorCode::kNone||!model)return {};
+#ifdef DWL_RIGID_HOST_TEST
+  if(!DWLMockDemand(path.c_str(),model)||!model)return {};
+#else
+  // CommonLibSSE-NG v3.5.3 lacks the public BSModelDB wrapper. The
+  // upstream CommonLib implementation supplies SE relocation 74040 and
+  // the exact 12-byte DBTraits::ArgsType ABI. Plugin entry gates 1.5.97.
+  struct LoadArgs {
+   std::uint32_t lodMult{0},textureLoadLevel{3};
+   bool unk8{true},unk9{false},unkA{true},postProcess{true};
+  };
+  static_assert(sizeof(LoadArgs)==0xC);
+  using Load=std::int32_t(*)(const char*,RE::NiPointer<RE::NiNode>&,const LoadArgs&);
+  const REL::Relocation<Load> demand{REL::ID(74040)};
+  if(demand(path.c_str(),model,LoadArgs{})!=0||!model)return {};
+#endif
   RE::NiPointer<RE::NiObject> copy;
   model->CreateDeepCopy(copy);
   auto* n=copy?copy->AsNode():nullptr;
