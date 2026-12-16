@@ -1,0 +1,14 @@
+    if(u.material=="Blackwoodandresin"){m->glossiness=19.0000f;m->specularStrength=0.3700f;}
+    if(u.material=="Brasscutedges"){m->glossiness=51.9000f;m->specularStrength=0.9800f;}
+    if(u.material=="Carvedgreenstone"){m->glossiness=47.0000f;m->specularStrength=0.6700f;}
+    if(u.material=="Deepbronzepatina"){m->glossiness=45.8000f;m->specularStrength=0.9000f;}
+    if(u.material=="Elvenelectrum"){m->glossiness=51.9000f;m->specularStrength=0.9700f;}
+    if(u.material=="Ivoryenamel"){m->glossiness=47.0000f;m->specularStrength=0.6700f;}
+    if(u.material=="Lapisenamel"){m->glossiness=47.0000f;m->specularStrength=0.6700f;}
+    if(u.material=="Obsidianfinishediron"){m->glossiness=39.0000f;m->specularStrength=0.8200f;}
+    if(u.material=="Oxbloodlacquer"){m->glossiness=47.0000f;m->specularStrength=0.6700f;}
+    if(u.material=="Reedfiber"){m->glossiness=19.0000f;m->specularStrength=0.3700f;}
+    if(u.material=="Silverfiligree"){m->glossiness=52.6000f;m->specularStrength=0.9700f;}
+    if(u.material=="TarnishedDwemerbrass"){m->glossiness=49.4000f;m->specularStrength=1.0000f;}
+    if(u.material=="Veingold"){m->glossiness=45.8000f;m->specularStrength=0.9100f;}
+    if(u.material=="Wornredcopper"){m->glossiness=45.8000f;m->specularStrength=0.9700f;}

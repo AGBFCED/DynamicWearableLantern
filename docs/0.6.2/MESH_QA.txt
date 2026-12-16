@@ -1,0 +1,49 @@
+Dunmer/BackRight_OFF.nif | tri 6502 | extent z -20.719 .. 0.82 | radius 5.65649 | light 0
+Dunmer/BackRight_ON.nif | tri 6506 | extent z -20.719 .. 0.82 | radius 5.65649 | light 1
+Dunmer/FrontRight_OFF.nif | tri 6502 | extent z -20.719 .. 0.82 | radius 5.65649 | light 0
+Dunmer/FrontRight_ON.nif | tri 6506 | extent z -20.719 .. 0.82 | radius 5.65649 | light 1
+Dunmer/FrontLeft_OFF.nif | tri 6502 | extent z -20.719 .. 0.82 | radius 5.65649 | light 0
+Dunmer/FrontLeft_ON.nif | tri 6506 | extent z -20.719 .. 0.82 | radius 5.65649 | light 1
+Dunmer/World_OFF.nif | tri 5746 | extent z 0.0234855 .. 21.5625 | radius 5.65649 | light 0
+Altmer/BackRight_OFF.nif | tri 6320 | extent z -20.7444 .. 0.82 | radius 4.74591 | light 0
+Altmer/BackRight_ON.nif | tri 6324 | extent z -20.7444 .. 0.82 | radius 4.74591 | light 1
+Altmer/FrontRight_OFF.nif | tri 6320 | extent z -20.7444 .. 0.82 | radius 4.74592 | light 0
+Altmer/FrontRight_ON.nif | tri 6324 | extent z -20.7444 .. 0.82 | radius 4.74592 | light 1
+Altmer/FrontLeft_OFF.nif | tri 6320 | extent z -20.7444 .. 0.82 | radius 4.74591 | light 0
+Altmer/FrontLeft_ON.nif | tri 6324 | extent z -20.7444 .. 0.82 | radius 4.74591 | light 1
+Altmer/World_OFF.nif | tri 5564 | extent z -0.00190485 .. 21.5625 | radius 4.74591 | light 0
+Dwemer/BackRight_OFF.nif | tri 8460 | extent z -20.7425 .. 0.82 | radius 5.58398 | light 0
+Dwemer/BackRight_ON.nif | tri 8468 | extent z -20.7425 .. 0.82 | radius 5.58398 | light 1
+Dwemer/FrontRight_OFF.nif | tri 8460 | extent z -20.7425 .. 0.82 | radius 5.58398 | light 0
+Dwemer/FrontRight_ON.nif | tri 8468 | extent z -20.7425 .. 0.82 | radius 5.58398 | light 1
+Dwemer/FrontLeft_OFF.nif | tri 8460 | extent z -20.7425 .. 0.82 | radius 5.58398 | light 0
+Dwemer/FrontLeft_ON.nif | tri 8468 | extent z -20.7425 .. 0.82 | radius 5.58398 | light 1
+Dwemer/World_OFF.nif | tri 7704 | extent z 0 .. 21.5625 | radius 5.58398 | light 0
+Khajiit/BackRight_OFF.nif | tri 11492 | extent z -20.7376 .. 0.82 | radius 6.13929 | light 0
+Khajiit/BackRight_ON.nif | tri 11808 | extent z -20.7376 .. 0.82 | radius 6.13929 | light 1
+Khajiit/FrontRight_OFF.nif | tri 11492 | extent z -20.7376 .. 0.82 | radius 6.13929 | light 0
+Khajiit/FrontRight_ON.nif | tri 11808 | extent z -20.7376 .. 0.82 | radius 6.13929 | light 1
+Khajiit/FrontLeft_OFF.nif | tri 11492 | extent z -20.7376 .. 0.82 | radius 6.13928 | light 0
+Khajiit/FrontLeft_ON.nif | tri 11808 | extent z -20.7376 .. 0.82 | radius 6.13928 | light 1
+Khajiit/World_OFF.nif | tri 10736 | extent z 0.00487305 .. 21.5625 | radius 6.13929 | light 0
+Argonian/BackRight_OFF.nif | tri 14740 | extent z -20.726 .. 0.82 | radius 5.53256 | light 0
+Argonian/BackRight_ON.nif | tri 14744 | extent z -20.726 .. 0.82 | radius 5.53256 | light 1
+Argonian/FrontRight_OFF.nif | tri 14740 | extent z -20.726 .. 0.82 | radius 5.53256 | light 0
+Argonian/FrontRight_ON.nif | tri 14744 | extent z -20.726 .. 0.82 | radius 5.53256 | light 1
+Argonian/FrontLeft_OFF.nif | tri 14740 | extent z -20.726 .. 0.82 | radius 5.53256 | light 0
+Argonian/FrontLeft_ON.nif | tri 14744 | extent z -20.726 .. 0.82 | radius 5.53256 | light 1
+Argonian/World_OFF.nif | tri 13984 | extent z 0.0165316 .. 21.5625 | radius 5.53256 | light 0
+Nordic/BackRight_OFF.nif | hinge seat -5.19371 | original body, flame, pivots and slot 55 preserved
+Nordic/BackRight_ON.nif | hinge seat -5.19371 | original body, flame, pivots and slot 55 preserved
+Nordic/FrontRight_OFF.nif | hinge seat -5.1937 | original body, flame, pivots and slot 55 preserved
+Nordic/FrontRight_ON.nif | hinge seat -5.1937 | original body, flame, pivots and slot 55 preserved
+Nordic/FrontLeft_OFF.nif | hinge seat -5.1937 | original body, flame, pivots and slot 55 preserved
+Nordic/FrontLeft_ON.nif | hinge seat -5.1937 | original body, flame, pivots and slot 55 preserved
+Finite sweep 9125 articulation poses
+Worst required pin clearance radius 0.2693 of 0.57
+Worst outer sleeve reach along axle 0.4773 of ear clearance 0.865
+Dunmer roof apex delta 0.0 contact begins -0.3 units below roof
+Altmer roof apex delta 0.0004 contact begins -0.3004 units below roof
+Dwemer roof apex delta -0.0322 contact begins -0.2678 units below roof
+Khajiit roof apex delta -0.0058 contact begins -0.2942 units below roof
+Argonian roof apex delta 0.0 contact begins -0.3 units below roof
