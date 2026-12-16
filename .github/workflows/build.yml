@@ -21,12 +21,21 @@ jobs:
       - name: Prepare dependency cache
         shell: pwsh
         run: New-Item -ItemType Directory -Force C:/dwl-vcpkg-cache | Out-Null
+      - name: Identify the Windows runner image
+        id: image
+        shell: pwsh
+        run: |
+          $id = $env:ImageVersion
+          if (!$id) { $id = "unknown-$env:GITHUB_RUN_ID" }
+          "version=$id" >> $env:GITHUB_OUTPUT
       - name: Restore compiled dependencies
         id: cache
         uses: actions/cache/restore@v4
         with:
           path: C:/dwl-vcpkg-cache
-          key: dwl-vcpkg-win2022-release-v1-${{ hashFiles('Source/vcpkg*.json', 'Source/triplets/*.cmake') }}
+          key: dwl-vcpkg-win2022-release-v2-${{ steps.image.outputs.version }}-${{ hashFiles('Source/vcpkg*.json', 'Source/triplets/*.cmake') }}
+          restore-keys: |
+            dwl-vcpkg-win2022-release-v1-${{ hashFiles('Source/vcpkg*.json', 'Source/triplets/*.cmake') }}
       - name: Fetch SKSE Menu Framework headers
         shell: pwsh
         run: |
@@ -40,7 +49,7 @@ jobs:
           if (!$header) { throw 'SKSEMenuFramework.h not found' }
           "SMF_HEADER_DIR=$header" >> $env:GITHUB_ENV
       - name: Configure and install Release dependencies
-        timeout-minutes: 15
+        timeout-minutes: 40
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
