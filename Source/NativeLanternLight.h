@@ -100,7 +100,7 @@ inline FlameMount ResolveFlameMount(RE::NiAVObject* root,int kind,int pos){
  }
  return {root->AsNode(),equippingOffset};
 }
-// This bridge is called only behind the exact Skyrim SE 1.5.97 loader gate.
+// This bridge is called only behind the exact SE 1.5.97 / AE 1.6.1170 loader gate.
 // Engine signatures + Address Library IDs: maintained alandtse CommonLibSSE-NG,
 // RE/N/NiPointLight.h, RE/B/BSShaderManager.h and RE/S/ShadowSceneNode.cpp.
 // 3.5.3 has the point-light object layout but does not expose these functions.
@@ -117,24 +117,24 @@ static_assert(sizeof(CreateLightParams)==0x30 && offsetof(CreateLightParams,fov)
 
 inline RE::ShadowSceneNode* MainShadowScene(){
  // shadowSceneNode[0] is the first member of BSShaderManager::State.
- static REL::Relocation<RE::ShadowSceneNode**> shaderState{REL::ID(513211)};
+ static REL::Relocation<RE::ShadowSceneNode**> shaderState{REL::RelocationID(513211,390951)};
  return *shaderState.get();
 }
 inline RE::NiPointLight* NewPoint(){
  auto* storage=RE::malloc<RE::NiPointLight>(0x150);
  if(!storage)return nullptr;
  using Construct=RE::NiPointLight*(*)(RE::NiPointLight*);
- static REL::Relocation<Construct> construct{REL::ID(69583)};
+ static REL::Relocation<Construct> construct{REL::RelocationID(69583,70967)};
  return construct(storage);
 }
 inline void SetAttenuation(RE::NiPointLight* light,float radius){
  using Attenuate=void(*)(RE::NiPointLight*,float);
- static REL::Relocation<Attenuate> attenuate{REL::ID(17224)};
+ static REL::Relocation<Attenuate> attenuate{REL::RelocationID(17224,17626)};
  attenuate(light,radius);
 }
 inline RE::BSLight* Register(RE::ShadowSceneNode* scene,RE::NiLight* point){
  using Add=RE::BSLight*(*)(RE::ShadowSceneNode*,RE::NiLight*,const CreateLightParams&);
- static REL::Relocation<Add> add{REL::ID(99692)};
+ static REL::Relocation<Add> add{REL::RelocationID(99692,106326)};
  CreateLightParams args{};
  args.dynamic=true; args.landscape=true; args.water=true; args.neverFades=true;
  args.falloff=1.0f;
@@ -142,7 +142,7 @@ inline RE::BSLight* Register(RE::ShadowSceneNode* scene,RE::NiLight* point){
 }
 inline void Remove(RE::ShadowSceneNode* scene,const RE::NiPointer<RE::BSLight>& handle){
  using Drop=void(*)(RE::ShadowSceneNode*,const RE::NiPointer<RE::BSLight>&);
- static REL::Relocation<Drop> drop{REL::ID(99698)};
+ static REL::Relocation<Drop> drop{REL::RelocationID(99698,106332)};
  drop(scene,handle);
 }
 }

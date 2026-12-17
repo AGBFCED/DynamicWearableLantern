@@ -1,29 +1,7 @@
-Dynamic Wearable Lantern · 0.8.1 Height Fit · V3.6.1 · Skyrim SE 1.5.97
+Dynamic Wearable Lantern · 1.0.0 · Skyrim SE 1.5.97 / AE 1.6.1170
 
-MO2에서 기존 DWL 수정 패치를 끄고 본편과 언어 선택은 유지하세요.
-이 패치를 별도 모드로 설치하고 본편 아래에 배치한 뒤 SKSE로 게임을 다시 실행하세요.
-V3.5의 투명화 상태 확인 중 발생한 CTD를 수정하기 위해 DLL과 CommonLib을 SE 전용으로 다시 빌드했습니다.
-MO2에서 V3.4와 V3.5를 모두 끄세요. 두 버전에는 같은 오류가 있습니다. 이 패치에는 필요한 메시와 물리 XML이 모두 들어 있습니다.
-게임에서 재현 확인이 필요한 시험판입니다. 기존 세이브를 덮어쓰기 전에 손 랜턴 장착을 먼저 확인하세요.
-이후 한손 무기를 발도하고 납도한 뒤, 재장착 없이 같은 근접 각도에서 확인하세요.
-
-Keep the 0.8.1 Height Fit base and language enabled. Disable earlier overlays.
-Install this overlay after the base in MO2 and restart through SKSE.
-Test close third-person views before drawing and after sheathing a one-handed weapon without re-equipping.
-Rebuilt DWL and CommonLib for SE 1.5.97 to correct the crash while checking player invisibility.
-V3.4 and V3.5 share the same invalid call. Disable both. V3.5 meshes and physics XML are included unchanged.
-No outfit mod, extra armor, Papyrus scripts or additional ESP are required.
-To revert, disable the overlay with the game closed.
-
-랜턴 설정에서 커스텀 HUD를 선택하면 Amber 스킨을 사용합니다. 별도 Moon 스킨 또는 직접 만든 PNG와 HUD.ini를 Interface/DWL/HUD/에 넣어 바꿀 수 있습니다. HUD.ini는 메뉴에서 다시 읽을 수 있고 이미지 변경은 게임 재시작 후 적용됩니다. 자세한 내용은 DWL_HUD_KO.txt를 참고하세요.
-Choose Custom HUD in Lantern settings to use Amber. Install Moon separately or replace the PNG files and HUD.ini in Interface/DWL/HUD/. Reload HUD.ini from the menu. Restart Skyrim for image changes. See DWL_HUD_EN.txt for skin instructions.
-
-로딩과 메뉴 화면에서는 랜턴 HUD가 숨겨집니다. 메뉴를 모두 닫으면 기존 표시 설정을 따릅니다. 랜턴 설정에서 직접 켠 미리보기는 다른 게임 메뉴가 열리면 함께 숨겨집니다.
-The lantern HUD hides during loading and while game menus are open. After the last menu closes, normal display rules resume. Game menus also hide the manual preview in Lantern settings.
-
-Build
-Based on Hantoosa/DynamicWearableLantern, b568aa27073df4a4b7303522c7baa38a60be2a11.
-Local test build 0.8.1.12. Requires the original 0.8.1 assets.
+이 개발용 패치는 0.8.1 Height Fit 원본을 사용합니다. 일반 설치는 정식 MO2 통합본을 사용하세요.
+This legacy overlay requires the 0.8.1 Height Fit base. Use the complete MO2 installer for normal installation.
 
 Third-party notices
 

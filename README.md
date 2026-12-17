@@ -1,53 +1,54 @@
 # Dynamic Wearable Lantern
 
-**V3.6.1 베타 · Skyrim SE 1.5.97 · DLL 0.8.1.12**
+**1.0.0 · Skyrim SE 1.5.97 / AE 1.6.1170 · 한국어 / English**
 
-손에 들거나 허리에 착용하는 기름 랜턴입니다. 손 랜턴은 지붕 고리와 손잡이를 직접 연결하고, 허리 랜턴은 세 위치에 장착할 수 있습니다. 비전투 3인칭에서는 발도를 마친 상태에서도 허리 랜턴을 켜거나 끄는 동작이 재생됩니다.
+[정식 버전 다운로드 · Releases](https://github.com/AGBFCED/DynamicWearableLantern/releases) · [변경 기록](CHANGELOG.md) · [게임 확인 항목](docs/native/TEST.md)
 
-로딩, 대화, 인벤토리, 지도, 콘솔 등 게임 메뉴가 열리면 연료 HUD를 숨깁니다. 마지막 메뉴가 닫힌 뒤 기존 표시 설정을 따릅니다. 일시정지 없이 열리는 기본 메뉴와 입력을 받는 모드 메뉴도 검사합니다. 게임에 메뉴 상태를 알리지 않는 외부 오버레이는 감지하지 못할 수 있습니다.
+제국군부터 아르고니안까지 7가지 디자인의 랜턴을 손에 들거나 허리에 찰 수 있습니다. 대장간에서 제작하거나 잡화상인에게 구입한 뒤, 장착하고 전투 중이 아닐 때 **L** 키로 불을 켜세요.
 
-## 설치
+- 손 랜턴의 손잡이가 지붕 고리에 직접 연결됩니다. 허리 랜턴은 오른쪽 뒤, 오른쪽 앞, 왼쪽 앞에서 위치를 선택할 수 있습니다.
+- 비전투 3인칭에서는 발도를 마친 뒤에도 허리 랜턴을 켜고 끄는 동작이 재생됩니다.
+- 기름 한 개의 기본 사용 시간은 30분입니다. 자동 보충, 밝기, 범위, 단축키를 조정할 수 있습니다.
+- 로딩과 게임 메뉴에서는 연료 HUD가 숨겨집니다. 커스텀 HUD는 PNG와 HUD.ini로 바꿀 수 있습니다. [스킨 제작 안내](HUD_KO.txt)
 
-SKSE 2.0.20, Address Library for SE, FSMP와 호환되는 SKSE Menu Framework 3을 준비합니다. 게임을 종료하고 아래에서 한 가지 방법을 선택하세요.
+## MO2 설치
 
-- 처음 설치하면 MO2에서 3.6.1 통합본의 한국어 또는 영어를 선택합니다.
-- 3.6.0 사용자는 기존 설치 아래에 3.6.1 DLL 전용 패치를 둡니다. 기존 스킨과 설정은 유지됩니다.
-- 3.5.2 사용자는 기존 설치 아래에 기본 스킨을 포함한 3.6.1 업데이트를 둡니다.
-- 0.8.1 Height Fit 원본을 유지하는 개발자는 구버전 패치를 끄고 아래 도구로 만든 메시 포함 패치를 적용합니다. V3.4 및 V3.5의 DLL에는 장착 중 충돌을 일으킬 수 있는 오류가 있습니다.
+**개발판 3.7.0 다음 버전이 정식판 1.0.0입니다.** MO2에서 다운그레이드로 표시될 수 있습니다.
 
-랜턴 설정에서 커스텀 HUD를 선택하면 Amber가 적용됩니다. 선택 스킨은 MO2 왼쪽 목록에서 본편과 업데이트보다 아래에 두세요. [한국어 스킨 안내](HUD_KO.txt) · [English skin guide](HUD_EN.txt)
+| SkyrimSE.exe | SKSE64 | Address Library |
+| --- | --- | --- |
+| Skyrim SE 1.5.97 | 2.0.20 | SE |
+| Skyrim AE 1.6.1170 | 2.2.6 | AE |
 
-## 개발용 빌드
+해당 버전에 맞는 FSMP와 SKSE Menu Framework 3을 준비하세요. GOG 1.6.1179, VR, 표에 없는 버전은 지원하지 않습니다.
 
-Visual Studio 2022 x64 Native Tools 명령 프롬프트에서 저장소 루트로 이동합니다. CMake, Ninja, Git, Python 3 및 .NET Framework의 C# 컴파일러가 필요합니다. 빌드 스크립트는 고정된 버전의 의존성을 deps에 내려받습니다. 기존 폴더는 유지되므로 처음 빌드할 때는 새 작업 폴더를 사용하세요. 스킨 생성 명령은 Amber와 Moon의 기본 파일을 다시 씁니다.
+1. 게임을 종료하고 구버전 본편과 패치를 끕니다. 통합본 **Dynamic_Wearable_Lantern_1.0.0_SE-AE_MO2_KO-EN.zip**을 새 모드로 설치합니다.
+2. 실행 파일의 실제 버전과 언어를 선택하고 DynamicWearableLantern.esp를 활성화한 뒤 SKSE로 실행합니다.
+3. SKSE Menu Framework에서 Dynamic Wearable Lantern 설정을 엽니다. 커스텀 HUD를 선택하면 Amber가 표시됩니다. Moon은 본편보다 아래에 별도로 설치합니다.
+
+개발판 3.6.0, 3.6.1, 3.7.0 사용자는 기존 설치를 유지하고 DLL Update만 그 아래에 두어도 됩니다. 이때는 통합본을 추가로 설치하지 않습니다. [한국어 상세 안내](docs/Readme_KO.txt)
+
+## English
+
+Install the full MO2 archive from Releases. Choose the version of SkyrimSE.exe listed above, then English or Korean. Use matching builds of SKSE64, Address Library, FSMP and SKSE Menu Framework 3. Enable DynamicWearableLantern.esp and start through SKSE. Equip a lantern and press **L** out of combat.
+
+The first stable release, 1.0.0, follows development build 3.7.0. For 3.6.0, 3.6.1 or 3.7.0, the DLL-only update can be installed after the existing mod instead of reinstalling. [Full guide](docs/Readme_EN.txt) · [Skin guide](HUD_EN.txt)
+
+## Build and test
+
+Use a Visual Studio 2022 x64 Native Tools prompt with CMake, Ninja, Git, Python 3.12 and the .NET Framework C# compiler. Run from the repository root. The first command downloads pinned dependencies into deps. The second regenerates the bundled Amber and Moon artwork.
 
 ~~~bat
 python tools\fetch_deps.py
 tools\build_skins.cmd
 Tests\run.cmd
-cmake -S . -B build-native -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-native --target DWL --parallel 4
+python tools\build.py
 ~~~
 
-[Windows 빌드](.github/workflows/build.yml)의 DWL-native에는 DLL, Amber 스킨과 안내문이 포함됩니다. ESP와 메시를 포함한 본편이 별도로 필요합니다. 기존 스킨을 직접 수정했다면 별도 모드에 보관하세요. 메시를 포함한 0.8.1 개발용 패치는 NumPy와 원본 Core 폴더를 준비한 후 생성합니다.
+The build creates separate se and ae folders and checks the SKSE exports. Use python tools/build.py se or python tools/build.py ae for a single target. For a fresh installer, use the complete 1.0.0 or 3.7.0 archive as the source of the shared meshes, textures, sounds, ESP files and configuration.
 
 ~~~bat
-python tools\native\build_overlay.py --core "D:\DWL\Core" --dll build-native\DWL.dll --out DWL_081_V361_HUD_MO2.zip
+python tools\package.py Dynamic_Wearable_Lantern_1.0.0_SE-AE_MO2_KO-EN.zip packages
 ~~~
 
-## English
-
-Skyrim SE 1.5.97 only. The fuel HUD hides during loading and game menus, including unpaused inventory and dialogue. The selected visibility mode resumes after all menus close. Use the DLL-only overlay for 3.6.0 or the skin-inclusive update for 3.5.2. Place custom skins after updates. The CI artifact requires a matching base installation.
-
-[게임 확인 순서 / In-game checks](docs/native/TEST.md) · [변경 기록](CHANGELOG.md) · [남은 확인 항목](TODO.md)
-
-<details>
-<summary>보존된 초기 DLL 시험판 안내 (0.3.0)</summary>
-
-DWL v0.3.0 — Skyrim SE 1.5.97 native plugin build trial.
-
-Single ARMO 0x801 / ARMA 0x800 in DynamicWearableLantern.esp. The plugin requests the selected model on the game task queue. Requires matching v0.3.0 ModFiles assets, SKSE 2.0.20, Address Library for SE and a compatible SKSE Menu Framework 3 release. No MCM. This is a DLL-only build repository: existing ESP, NIF and DDS files remain in the original development archive. No fuel, HUD, physics or actual light in this DLL trial. Game behavior is not verified.
-
-Download the DWL-native artifact from Actions after a successful run and use DWL.dll with the matching development ModFiles folder, not v0.2.0.
-
-</details>
+[Windows builds](.github/workflows/build.yml) test both runtimes. Game rendering, save/load and physics still need in-game checks.

@@ -2,12 +2,22 @@
 #include <SKSE/SKSE.h>
 #include <cstddef>
 
-// This plugin loads only on 1.5.97. A reduced multi-runtime class layout
-// shifts ActorValueOwner and ActorState into unrelated reference fields.
-static_assert(sizeof(RE::TESObjectREFR)==0x98, "Build CommonLibSSE-NG for SE only");
-static_assert(offsetof(RE::Actor,actorState1)==0xC0);
-static_assert(offsetof(RE::Actor,actorState2)==0xC4);
-static_assert(sizeof(RE::Actor)==0x2B0);
+// Never load a DLL built against a different executable layout.
+#if defined(ENABLE_SKYRIM_AE) && !defined(ENABLE_SKYRIM_SE) && !defined(ENABLE_SKYRIM_VR)
+constexpr REL::Version kDwlGame{1,6,1170,0};
+constexpr std::size_t kRefDelta=8;
+#elif defined(ENABLE_SKYRIM_SE) && !defined(ENABLE_SKYRIM_AE) && !defined(ENABLE_SKYRIM_VR)
+constexpr REL::Version kDwlGame{1,5,97,0};
+constexpr std::size_t kRefDelta=0;
+#else
+#error Select exactly one supported DWL runtime
+#endif
+static_assert(sizeof(RE::ExtraDataList)==0x18+kRefDelta);
+static_assert(sizeof(RE::TESObjectREFR)==0x98+kRefDelta);
+static_assert(offsetof(RE::Actor,actorState1)==0xC0+kRefDelta);
+static_assert(offsetof(RE::Actor,actorState2)==0xC4+kRefDelta);
+static_assert(sizeof(RE::Actor)==0x2B0+kRefDelta);
+static_assert(sizeof(RE::NiPointLight)==0x150);
 #include <Windows.h>
 #include <atomic>
 #include <chrono>
@@ -942,8 +952,25 @@ void Message(SKSE::MessagingInterface::Message* m){if(!m)return;switch(m->type){
  default:break;
  }}
 }
+// Explicit version list, zero-terminated. Address Library is still used
+// internally, but the DLL is not compatible with arbitrary game layouts.
+extern "C" __declspec(dllexport) constinit SKSE::PluginVersionData SKSEPlugin_Version=[](){
+ SKSE::PluginVersionData info{};
+ info.PluginName("DWL");
+ info.PluginVersion(REL::Version{DWL_VERSION});
+ info.CompatibleVersions({kDwlGame});
+ info.UsesStructsPost629(kRefDelta==8);
+ return info;
+}();
+extern "C" __declspec(dllexport) bool SKSEPlugin_Query(const SKSE::QueryInterface* skse,SKSE::PluginInfo* info){
+ if(!info)return false;
+ info->infoVersion=SKSE::PluginInfo::kVersion;
+ info->name=SKSEPlugin_Version.pluginName;
+ info->version=SKSEPlugin_Version.pluginVersion;
+ return skse&&!skse->IsEditor()&&skse->RuntimeVersion()==kDwlGame;
+}
 SKSEPluginLoad(const SKSE::LoadInterface* skse){
- if(skse->RuntimeVersion()!=REL::Version{1,5,97,0})return false;
+ if(!skse||skse->IsEditor()||skse->RuntimeVersion()!=kDwlGame)return false;
  SKSE::Init(skse);ini=std::filesystem::absolute(L"Data/SKSE/Plugins/DWL.ini").wstring();
  const auto languageIni=std::filesystem::path(ini).parent_path()/L"DWL_Language.ini";
  koreanUi=GetPrivateProfileIntW(L"DWL",L"Korean",0,languageIni.c_str())==1;

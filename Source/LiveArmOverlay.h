@@ -228,7 +228,7 @@ inline void World(RE::NiNode* node,RE::NiUpdateData* data){
 }
 inline bool Install(){
  if(installed)return true;
- // Caller has already gated Skyrim SE 1.5.97. These four indexes are
+ // Caller has gated SE 1.5.97 or AE 1.6.1170. These four indexes are
  // NiNode scene-update vfuncs in CommonLibSSE-NG 3.5.3.
  REL::Relocation<std::uintptr_t> table{RE::VTABLE_NiNode[0]};
  expectedNodeVTable=table.address();
