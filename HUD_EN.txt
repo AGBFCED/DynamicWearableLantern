@@ -1,9 +1,9 @@
-Dynamic Wearable Lantern 1.0.0  /  Custom HUD and skin guide
+Dynamic Wearable Lantern 1.0.1  /  Custom HUD and skin guide
 
 The lantern HUD hides during loading and while game menus are open. After the last menu closes, normal display rules resume. Game menus also hide the manual preview in Lantern settings.
 
 Start here
-Choose your game version and language in the 1.0.0 installer. Launch via SKSE. Open SKSE Menu Framework → Dynamic Wearable Lantern → Lantern settings → Custom HUD. The bundled skin is Amber. Selecting Custom HUD is optional. Existing style choices are preserved.
+Choose your game version and language in the 1.0.1 installer. Launch via SKSE. Open SKSE Menu Framework → Dynamic Wearable Lantern → Lantern settings → Custom HUD. The bundled skin is Amber. Selecting Custom HUD is optional. Existing style choices are preserved.
 Cycle preview switches between live, ON 75%, OFF 50% and ON 15%. These samples never change fuel or the actual light. Use the menu for overall position, scale, visibility, label and percentage. For individual dimensions use HUD.ini.
 To use Moon, install its ZIP as a separate MO2 mod below DWL and its update in the left pane, then restart Skyrim. Disable Moon to restore Amber.
 

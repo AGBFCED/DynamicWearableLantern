@@ -164,7 +164,9 @@ int WornLantern(RE::PlayerCharacter* player){
 }
 bool Paused(){auto* ui=RE::UI::GetSingleton();return !ui||ui->GameIsPaused()||ui->IsMenuOpen("Console")||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")||ui->IsMenuOpen("Dialogue Menu")||ui->IsMenuOpen("DialogueMenu");}
 bool SafeModelRefresh(RE::PlayerCharacter* p){return p&&p->Get3D(false)&&!p->IsDead()&&!p->IsOnMount()&&!p->IsInCombat()&&!p->IsSwimming()&&!Paused();}
-bool SafeRefresh(RE::PlayerCharacter* p){return SafeModelRefresh(p)&&!menuOpen.load();}
+bool Playable(RE::PlayerCharacter* p){
+ return p&&p->Get3D(false)&&!p->IsDead()&&!Paused()&&!menuOpen.load();
+}
 // Prime every add-on before the player can equip them. ON/OFF input no
 // longer invalidates cached equipment 3D or needs any armor re-equip.
 void PrimeModels(int position){
@@ -243,7 +245,7 @@ std::int64_t Millis(Clock::time_point now){
 // Locomotion deliberately does NOT gate the overlay: the opposite arm and
 // the lower body remain entirely under the active behavior (idle/walk/run).
 ArmAccess ArmAccessFor(RE::PlayerCharacter* actor){
- if(!SafeRefresh(actor))return {};
+ if(menuOpen.load()||!SafeModelRefresh(actor))return {};
  auto* camera=RE::PlayerCamera::GetSingleton();
  if(!camera||camera->IsInFirstPerson())return {};
  const auto state=actor->GetWeaponState();
@@ -311,10 +313,12 @@ void NotifyEmptyFuel(){
  // UTF-8 escaped independently of MSVC's source and execution code page.
  RE::DebugNotification(Localize("Not enough lantern oil.","\352\270\260\353\246\204\354\235\264 \353\266\200\354\241\261\355\225\251\353\213\210\353\213\244."));
 }
-void RequestAction(RE::PlayerCharacter* actor){
- if(action.active())return;
- if(livearm::Active()||gearGesture.has_value()||WornLantern(actor)!=lastLanternKind){deferredToggle=true;return;}
- if(beltDelay.Wait(ValidLanternKind(lastLanternKind)&&ArmAccessFor(actor).transition,Clock::now())){
+void RequestAction(RE::PlayerCharacter* actor,int kind,SwitchMode mode){
+ if(mode==SwitchMode::Blocked||action.active())return;
+ const bool combat=mode==SwitchMode::Combat;
+ if(combat){beltDelay={};deferredToggle=false;}
+ if(kind!=lastLanternKind||(!combat&&(livearm::Active()||gearGesture.has_value()))){deferredToggle=true;return;}
+ if(!combat&&beltDelay.Wait(ValidLanternKind(kind)&&ArmAccessFor(actor).transition,Clock::now())){
   deferredToggle=true;return;
  }
  bool lit,empty,autoRefill;int position;
@@ -329,8 +333,8 @@ void RequestAction(RE::PlayerCharacter* actor){
   if(it==inventory.end()||it->second<=0){NotifyEmptyFuel();return;}
  }
  const auto cue=lit?ActionCue::Snuff:ActionCue::Ignite;
- action.begin(cue,Millis(Clock::now()));actionPending=true;
- action.waitForMarker=StartArmMotion(actor,position,lit?MotionVerb::Snuff:MotionVerb::Ignite);
+ action.begin(cue,Millis(Clock::now()),mode);actionPending=true;
+ action.waitForMarker=!combat&&StartArmMotion(actor,position,lit?MotionVerb::Snuff:MotionVerb::Ignite);
  action.marker=action.waitForMarker; // Native gesture uses the same steady clock as the sound/light cue.
  if(!action.waitForMarker){
   action.markAudio(Millis(Clock::now()));PlayActionSound(actor,cue);
@@ -342,9 +346,12 @@ bool Refill(RE::PlayerCharacter* p, bool relight){
  
  return true;
 }
-bool AdvanceAction(RE::PlayerCharacter* actor,bool safe,Clock::time_point now){
+bool AdvanceAction(RE::PlayerCharacter* actor,SwitchMode mode,Clock::time_point now){
  if(!action.active())return false;
- if(!safe){StopAction(true);return false;}
+ if(mode==SwitchMode::Blocked){StopAction(true);return false;}
+ // Combat can start during a reach. Finish the cue even though the
+ // animation has been cancelled, without playing the sound twice.
+ action.updateMode(mode);
  const auto ms=Millis(now);
  if(action.audioDue(ms)){
   action.markAudio(ms);PlayActionSound(actor,action.action);
@@ -454,7 +461,7 @@ void Tick(){
  FlushSettings();
  auto* p=RE::PlayerCharacter::GetSingleton();
  const auto now=Clock::now();
- const bool playable=p&&p->Get3D(false)&&!p->IsDead()&&!Paused()&&!menuOpen.load();
+ const bool playable=Playable(p);
  const int kind=playable?WornLantern(p):-1;
  const bool worn=kind>=0;
  if(!playable){
@@ -476,7 +483,8 @@ void Tick(){
   std::scoped_lock g(lock);hudPlayable=false;lastTick=now;wasBurning=false;
   return;
  }
- const bool canChange=worn&&SafeRefresh(p);
+ const auto mode=SwitchFor(p,kind);
+ const bool canChange=mode!=SwitchMode::Blocked;
  const int previous=lastLanternKind;
  const bool modelChanged=kind!=previous;
  const bool switched=kind>=0&&previous>=0&&modelChanged;
@@ -531,6 +539,10 @@ void Tick(){
  const auto access=ArmAccessFor(p);
  if(!canChange&&beltDelay.until!=Clock::time_point{}){deferredToggle=false;beltDelay={};}
  livearm::Maintain(p->Get3D(false),access,now);
+ if(mode==SwitchMode::Combat){
+  DropGearGesture();
+  beltDelay={};
+ }
  const auto heldView=IsHeldKind(kind)?HeldViewFor(p):carry::HeldView{};
  const bool wristOnly=!access.held&&heldView.WristOnly();
  RE::NiNode* heldParent=nullptr;
@@ -557,7 +569,7 @@ void Tick(){
  if(!heldParent||!heldGrip||heldGrip->parent!=heldParent)heldGrip=nullptr;
  if(heldGrip)carry::Restore(p,heldClone,heldGrip,heldView);
  livearm::SetHold(p->Get3D(false),IsHeldKind(kind)&&(access.held||(wristOnly&&heldGrip)),heldParent,heldFlame?&*heldFlame:nullptr,wristOnly,heldGrip);
- AdvanceAction(p,canChange,now);
+ AdvanceAction(p,mode,now);
  lastLanternKind=kind;
  if(modelChanged||pending.load()||needsRefresh.load())Apply();
  bool visualLit;{std::scoped_lock g(lock);visualLit=worn&&state.lit;}
@@ -575,7 +587,7 @@ SyncLight(p,kind);
   }
  }
  if(deferredToggle&&canChange&&!action.active()&&!livearm::Active()&&!gearGesture){
-  deferredToggle=false;RequestAction(p);
+  deferredToggle=false;RequestAction(p,kind,mode);
  }
 }
 VOID CALLBACK Timer(PVOID,BOOLEAN){
@@ -600,10 +612,9 @@ void Queue(bool toggle=false,bool force=false){
    if(token!=generation.load()||!ready.load())return;
    if(toggle){
      auto* p=RE::PlayerCharacter::GetSingleton();
-     if(Paused()||menuOpen.load())return;
-     if(WornLantern(p)<0){return;}
-     if(!SafeRefresh(p)){return;}
-     RequestAction(p);
+     if(!Playable(p))return;
+     const int kind=WornLantern(p);
+     RequestAction(p,kind,SwitchFor(p,kind));
      return;
    }
    Apply(force);

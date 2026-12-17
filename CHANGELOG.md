@@ -1,5 +1,11 @@
 # DWL 개발 기록
 
+## 1.0.1 · 전투 중 랜턴 조작
+
+전투 중에도 손·허리 랜턴을 단축키로 켜고 끌 수 있습니다. 전투 중에는 팔 동작을 생략하고 불빛과 효과음만 전환합니다. 기름은 평소와 같이 소모되며 자동 보충 설정도 적용됩니다.
+
+You can switch hand and belt lanterns on or off during combat. The light and sound change without a reaching gesture, leaving attacks and blocks uninterrupted. Fuel use and automatic refills continue normally.
+
 ## 1.0.0 · 첫 정식 릴리스
 
 개발판 3.7.0 이후 정식 버전 번호를 1.0.0부터 시작합니다.
