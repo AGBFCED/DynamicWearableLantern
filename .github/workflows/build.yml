@@ -12,50 +12,29 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 60
-    env:
-      VCPKG_BINARY_SOURCES: 'clear;files,C:/dwl-vcpkg-cache,readwrite'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Prepare dependency cache
-        shell: pwsh
-        run: New-Item -ItemType Directory -Force C:/dwl-vcpkg-cache | Out-Null
-      - name: Restore compiled dependencies
-        id: cache
-        uses: actions/cache/restore@v4
-        with:
-          path: C:/dwl-vcpkg-cache
-          key: dwl-vcpkg-win2022-release-v1-${{ hashFiles('Source/vcpkg*.json', 'Source/triplets/*.cmake') }}
-      - name: Configure and install Release dependencies
+      - name: Prepare SE dependencies and skins
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $v = $env:VCPKG_INSTALLATION_ROOT
-          if (!$v) { $v = 'C:/vcpkg' }
-          if (!(Test-Path "$v/scripts/buildsystems/vcpkg.cmake")) { throw 'vcpkg unavailable' }
-          git clone --depth 1 https://github.com/QTR-Modding/SKSE-Menu-Framework-3-API.git SMF_API
-          $header = (Get-ChildItem SMF_API -Recurse -Filter SKSEMenuFramework.h | Select-Object -First 1).DirectoryName
-          if (!$header) { throw 'SKSEMenuFramework.h not found' }
-          cmake -S Source -B build-native -G "Visual Studio 17 2022" -A x64 "-DCMAKE_TOOLCHAIN_FILE=$v/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=x64-windows-static-md-release" "-DVCPKG_OVERLAY_TRIPLETS=$PWD/Source/triplets" "-DSMF_HEADER_DIR=$header"
-      - name: Save compiled dependencies before plugin build
-        if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: C:/dwl-vcpkg-cache
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-      - name: Compile DWL DLL
-        shell: pwsh
+          python tools/fetch_deps.py
+          .\tools\build_skins.cmd
+      - name: Test and compile for Skyrim SE 1.5.97
+        shell: cmd
         run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          cmake --build build-native --config Release --target DWL --parallel 2
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          call Tests\run.cmd || exit /b 1
+          cmake -S . -B build-native -G Ninja -DCMAKE_BUILD_TYPE=Release || exit /b 1
+          cmake --build build-native --target DWL --parallel 4 || exit /b 1
       - name: Validate and package DLL
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $dll = 'build-native/Release/DWL.dll'
+          $dll = 'build-native/DWL.dll'
           if (!(Test-Path $dll)) { throw 'DLL missing' }
           $b = [IO.File]::ReadAllBytes((Resolve-Path $dll))
           if ($b.Length -lt 256 -or $b[0] -ne 77 -or $b[1] -ne 90) { throw 'Invalid PE' }
@@ -63,6 +42,9 @@ jobs:
           if ($pe -lt 64 -or $pe+24 -ge $b.Length -or [BitConverter]::ToUInt32($b,$pe) -ne 0x4550 -or [BitConverter]::ToUInt16($b,$pe+4) -ne 0x8664 -or ([BitConverter]::ToUInt16($b,$pe+22) -band 0x2000) -eq 0) { throw 'Not an x64 DLL' }
           New-Item -ItemType Directory -Force artifact/SKSE/Plugins | Out-Null
           Copy-Item $dll artifact/SKSE/Plugins/DWL.dll
+          Copy-Item Amber/Interface artifact/Interface -Recurse
+          Copy-Item HUD_KO.txt artifact/DWL_HUD_KO.txt
+          Copy-Item HUD_EN.txt artifact/DWL_HUD_EN.txt
           Get-FileHash $dll -Algorithm SHA256 | Format-List | Out-File artifact/SHA256.txt
       - name: Upload DLL overlay
         uses: actions/upload-artifact@v4
@@ -78,5 +60,5 @@ jobs:
           name: DWL-build-logs
           path: |
             build-native/CMakeFiles/CMakeConfigureLog.yaml
-            build-native/vcpkg-manifest-install.log
           if-no-files-found: warn
+

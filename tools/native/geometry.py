@@ -71,10 +71,12 @@ def replace(m,g):
  payload+=b'\x01'+tri+b'\x01'+bytes(4*nv)+s.pack('<HQ',0,m.desc)+tri
  m.n.b[p]=bytearray(payload)
 def flame(m):return 'EmbeddedFlame' in m.name
-def bounds(n):
+def bounds(n,pivot=None):
  ms=meshes(n)
  allpos=np.concatenate([m.pos for m in ms if not flame(m)])
- c=(allpos.min(0)+allpos.max(0))*.5
+ # A shared sphere centered on the hinge encloses every rotation of the
+ # swinging case and the fixed handle, even if a rest bound is reused.
+ c=(allpos.min(0)+allpos.max(0))*.5 if pivot is None else pivot
  rad=max(np.linalg.norm(allpos-c,axis=1))+1.15
  for m in ms:
   if flame(m):continue

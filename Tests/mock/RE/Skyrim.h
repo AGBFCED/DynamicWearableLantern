@@ -37,6 +37,7 @@ struct NiObject{
 struct NiAVObject:NiObject{
  BSFixedString name;NiNode* parent=nullptr;NiTransform local,world;
  struct Bound{NiPoint3 center{};float radius{1};} worldBound;
+ float fadeAmount=1.f;
  bool culled=false,badUpdate=false;
  bool GetAppCulled()const{return culled;} void SetAppCulled(bool v){culled=v;}
  virtual NiAVObject* GetObjectByName(const BSFixedString& n){return name.a==n.a?this:nullptr;}

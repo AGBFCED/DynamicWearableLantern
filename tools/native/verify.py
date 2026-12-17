@@ -82,6 +82,9 @@ def check(core,packroot):
    assert (np.linalg.norm(m.pos-m.bound[:3],axis=1)<m.bound[3]).all()
    if m.skin:
     if handheld:
+     same(m.bound[:3],center)
+     same(m.bs[:3],np.zeros(3))
+     assert np.linalg.norm(m.pos-center,axis=1).max()+1.14<m.bs[3]
      same(v(m.d,57,9),np.eye(3).ravel())
      same(v(m.d,93),-center)
      same(v(n.b[m.bone],16),center)

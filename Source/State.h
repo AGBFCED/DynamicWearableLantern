@@ -5,7 +5,7 @@
 #include <string_view>
 namespace dwl {
 enum HudMode { Always=0, EventOnly=1, Off=2, WhileLit=3 };
-enum HudStyle { VanillaHud, NordicHud };
+enum HudStyle { VanillaHud, NordicHud, CustomHud };
 struct Settings {
  int position=0, hotkey=38, burnMinutes=30;
  bool autoRefill=true;
@@ -22,7 +22,7 @@ constexpr Settings Normalize(Settings s) {
  if(s.hotkey<2||s.hotkey>255)s.hotkey=38;
  s.burnMinutes=std::clamp(s.burnMinutes,1,180);
  if(s.hudMode<Always||s.hudMode>WhileLit)s.hudMode=EventOnly;
- if(s.hudStyle<VanillaHud||s.hudStyle>NordicHud)s.hudStyle=VanillaHud;
+ if(s.hudStyle<VanillaHud||s.hudStyle>CustomHud)s.hudStyle=VanillaHud;
  s.hudScale=std::clamp(s.hudScale,25,200);
  s.hudLength=std::clamp(s.hudLength,30,250);s.hudHeight=std::clamp(s.hudHeight,25,300);
  s.hudSeconds=std::clamp(s.hudSeconds,1,30);

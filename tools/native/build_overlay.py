@@ -4,7 +4,7 @@ from pathlib import Path
 import hashlib
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
-from shutil import copyfile
+from shutil import copyfile, copytree
 import lantern
 import verify
 
@@ -32,8 +32,12 @@ def main():
         verify.check(args.core, stage)
         copyfile(args.dll, stage / 'SKSE/Plugins/DWL.dll')
         copyfile(Path(__file__).with_name('NOTICE.txt'), stage / 'DWL_Readme.txt')
+        root = Path(__file__).resolve().parents[2]
+        copytree(root / 'Amber/Interface', stage / 'Interface')
+        for lang in ['KO', 'EN']:
+            copyfile(root / f'HUD_{lang}.txt', stage / f'DWL_HUD_{lang}.txt')
         files = sorted(f for f in stage.rglob('*') if f.is_file())
-        assert len(files) == 52
+        assert len(files) == 61
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with ZipFile(args.out, 'x', compression=ZIP_DEFLATED, compresslevel=7) as z:
             for f in files:

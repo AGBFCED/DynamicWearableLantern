@@ -114,7 +114,7 @@ def build(core,packroot):
   n=Nif(p)
   if 'Held' in p.parts:pendulum(n)
   else:belt(n)
-  bounds(n)
+  bounds(n,center if 'Held' in p.parts else None)
   if 'Held' in p.parts:native(n)
   n.save(target/p.relative_to(root))
  xml(core,packroot)

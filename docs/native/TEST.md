@@ -1,6 +1,13 @@
-# V3.4 · Skyrim SE 1.5.97
+# V3.6.1 · Skyrim SE 1.5.97
 
-## 설치 및 복구
+## HUD 확인
+
+1. 표시 모드를 항상 표시로 바꾸고 랜턴을 장착한다. 실내외 출입, 빠른 이동, 저장 불러오기 중 HUD가 사라지고 조작이 가능해지면 다시 표시되는지 확인한다.
+2. 인벤토리, 지도, 대화, 거래, 콘솔, 즐겨찾기를 열어 본다. 대화 위에서 상점을 열고 상점만 닫으면 대화가 끝날 때까지 HUD가 숨겨져야 한다.
+3. 일시정지를 해제하는 모드가 있으면 같은 순서를 반복한다. 랜턴 설정에서 미리보기를 켰을 때 다른 게임 메뉴가 열리면 미리보기도 숨겨져야 한다.
+4. 스킨 세 종류와 점등 중 표시, 이벤트 표시, 숨김 설정을 확인한다. 메뉴가 닫혔다고 만료된 알림이 새로 시작되면 안 된다.
+
+## 개발용 0.8.1 패치 설치 및 복구
 
 1. 게임을 종료한다. Dynamic Wearable Lantern 0.8.1 Height Fit, 선택한 언어, SKSE, Address Library 및 FSMP를 유지한다.
 2. 구버전 DWL 패치를 비활성화한다. 새 ZIP을 MO2의 별도 모드로 설치하고 왼쪽 목록에서 본편 아래에 놓는다.
@@ -21,6 +28,8 @@
 방패 위치를 바꾸는 모드가 있으면 같은 세이브와 위치에서 설정별로 비교한다. 발도 중 플레이어와 장비 전체가 투명해지는 경우에는 캐릭터 및 카메라 설정도 분리해서 확인한다. 이 패치는 전역 카메라 설정이나 다른 장비의 가시성을 변경하지 않는다.
 
 ## English
+
+Check loading, fast travel, inventory, map and console with Always enabled. Close a barter window while dialogue remains open. The gauge should resume only after leaving dialogue. Repeat with unpaused menus and each skin.
 
 Install over 0.8.1 Height Fit with the game closed. Keep your language selection and FSMP enabled. Disable all older DWL overlays. Install the entire ZIP in MO2 at higher priority than the base mod. Restart through SKSE. Disable the whole overlay to roll back.
 

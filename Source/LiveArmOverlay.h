@@ -5,6 +5,7 @@
 #include <chrono>
 #include <memory>
 #include "LanternArms.h"
+#include "ArmAccess.h"
 #include "HeldLantern.h"
 #include "HeldMotion.h"
 #include "HeldPoseMath.h"
@@ -208,11 +209,7 @@ void WithGesture(RE::NiNode* node,Next&& next){
  else if(staged&&gesture->position==kHeldActionPosition)rotation=PoseHeldAction(m,*gesture,hold.get(),g,t);
  else if(staged&&gesture->position==kHeldArmPosition)
   rotation=OverlayHeldArm(m,g,gesture->verb,t,false);
- else if(staged){
-  if(gesture->verb==MotionVerb::Ignite||gesture->verb==MotionVerb::Snuff)
-   rotation=ToM(Nlerp(ToQ(m),SampleArm(gesture->position,gesture->verb,g,t),SwitchEnvelope(t)*.68f));
-  else rotation=OverlayArm(m,gesture->position,gesture->verb,g,t);
- }
+ else if(staged)rotation=BeltPose(m,gesture->position,gesture->verb,g,t);
  auto* prior=inside;
  inside=node;
  for(std::size_t y=0;y<3;++y)for(std::size_t x=0;x<3;++x)node->local.rotate.entry[y][x]=rotation[y][x];
@@ -309,8 +306,8 @@ inline bool Begin(RE::NiAVObject* root,int position,MotionVerb verb,Clock::time_
  live.store(true,std::memory_order_release);
  return true;
 }
-inline void Maintain(RE::NiAVObject* root,bool safe,Clock::time_point now){
+inline void Maintain(RE::NiAVObject* root,ArmAccess access,Clock::time_point now){
  auto g=current.load(std::memory_order_acquire);
- if(g&&(!safe||g->root!=root||now-g->start>=std::chrono::milliseconds(MotionMs(g->verb))))Cancel();
+ if(g&&(!access.Allows(g->position)||g->root!=root||now-g->start>=std::chrono::milliseconds(MotionMs(g->verb))))Cancel();
 }
 }

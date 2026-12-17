@@ -1,5 +1,13 @@
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
+#include <cstddef>
+
+// This plugin loads only on 1.5.97. A reduced multi-runtime class layout
+// shifts ActorValueOwner and ActorState into unrelated reference fields.
+static_assert(sizeof(RE::TESObjectREFR)==0x98, "Build CommonLibSSE-NG for SE only");
+static_assert(offsetof(RE::Actor,actorState1)==0xC0);
+static_assert(offsetof(RE::Actor,actorState2)==0xC4);
+static_assert(sizeof(RE::Actor)==0x2B0);
 #include <Windows.h>
 #include <atomic>
 #include <chrono>
@@ -16,6 +24,8 @@
 #include "Language.h"
 #include "HudTheme.h"
 #include "HudSkins.h"
+#include "CustomHud.h"
+#include "HudVisibility.h"
 #include "LanternCue.h"
 #include "LiveArmOverlay.h"
 #include "HeldVisibility.h"
@@ -35,6 +45,8 @@ int lastLanternKind=-1;
 
 std::mutex lock,settingsIO;
 Session state;
+customhud::Skin customSkin;
+std::atomic_int sampleMode{0};
 NativeLanternLight nativeLight;
 
 std::atomic_bool nativeLightActive{false}, frameworkInput{false}, previewHud{false};
@@ -55,6 +67,7 @@ std::atomic_bool queued{false}, refillRequested{false}, actionPending{false}, eq
 struct GearGesture {MotionVerb verb;int kind;bool held;Clock::time_point earliest,expires;};
 std::optional<GearGesture> gearGesture;
 bool deferredToggle=false;
+BeltDelay beltDelay;
 std::atomic_uint timerPulse{0};
 LanternCue action;
 RE::BSSoundHandle playingSound;
@@ -219,27 +232,32 @@ std::int64_t Millis(Clock::time_point now){
 }
 // Locomotion deliberately does NOT gate the overlay: the opposite arm and
 // the lower body remain entirely under the active behavior (idle/walk/run).
-bool AnimSafe(RE::PlayerCharacter* actor){
- if(!SafeRefresh(actor)||actor->IsWeaponDrawn())return false;
+ArmAccess ArmAccessFor(RE::PlayerCharacter* actor){
+ if(!SafeRefresh(actor))return {};
  auto* camera=RE::PlayerCamera::GetSingleton();
- return camera&&!camera->IsInFirstPerson();
+ if(!camera||camera->IsInFirstPerson())return {};
+ const auto state=actor->GetWeaponState();
+ const auto& flags=actor->actorState2;
+ const bool busy=actor->GetAttackState()!=RE::ATTACK_STATE_ENUM::kNone||
+                 flags.wantBlocking||flags.staggered||flags.recoil;
+ return ArmWindow(state,camera->IsInThirdPerson(),busy);
 }
-bool WristOnlyWhileDrawn(RE::PlayerCharacter* actor){
- // The lantern grip is its own node: combat must not reset it just because
- // an arm animation would be unsafe. Respect true view/equipment changes.
- if(!actor||!actor->Get3D(false)||actor->IsDead()||actor->IsOnMount()||
-    actor->IsSwimming()||Paused()||menuOpen.load()||!actor->IsWeaponDrawn())return false;
+// Tick has already checked playable state, the player model and menus.
+carry::HeldView HeldViewFor(RE::PlayerCharacter* actor){
+ if(actor->IsOnMount()||actor->IsSwimming())return {};
  auto* camera=RE::PlayerCamera::GetSingleton();
- if(!camera||camera->IsInFirstPerson())return false;
+ if(!camera||!camera->IsInThirdPerson())return {};
+ if(!actor->IsWeaponDrawn())return {true,false,false};
  auto* right=actor->GetEquippedObject(false);
  const auto* w=right?right->As<RE::TESObjectWEAP>():nullptr;
- return !w||!(w->IsTwoHandedSword()||w->IsTwoHandedAxe()||w->IsBow()||w->IsCrossbow());
+ const bool twoHanded=w&&(w->IsTwoHandedSword()||w->IsTwoHandedAxe()||w->IsBow()||w->IsCrossbow());
+ return {true,true,twoHanded};
 }
 bool StartArmMotion(RE::PlayerCharacter* actor,int position,MotionVerb verb,bool held=false){
  const bool carries=held||IsHeldKind(WornLantern(actor));
  const bool lightCue=verb==MotionVerb::Ignite||verb==MotionVerb::Snuff;
  const int pose=carries?(lightCue?kHeldActionPosition:kHeldArmPosition):position;
- return AnimSafe(actor)&&livearm::Begin(actor->Get3D(false),pose,verb,Clock::now());
+ return ArmAccessFor(actor).Allows(pose)&&livearm::Begin(actor->Get3D(false),pose,verb,Clock::now());
 }
 void DropGearGesture(){gearGesture.reset();gearPending=false;}
 class EquipListener final:public RE::BSTEventSink<RE::TESEquipEvent>{
@@ -258,7 +276,7 @@ EquipListener equipListener;
 void StopAction(bool interrupt){
  actionPending=false;action.cancel();
  if(interrupt){
-  livearm::Cancel();deferredToggle=false;
+  livearm::Cancel();deferredToggle=false;beltDelay={};
   if(playingSound.IsValid())playingSound.FadeOutAndRelease(45);
  }
  playingSound=RE::BSSoundHandle{};
@@ -286,6 +304,9 @@ void NotifyEmptyFuel(){
 void RequestAction(RE::PlayerCharacter* actor){
  if(action.active())return;
  if(livearm::Active()||gearGesture.has_value()||WornLantern(actor)!=lastLanternKind){deferredToggle=true;return;}
+ if(beltDelay.Wait(ValidLanternKind(lastLanternKind)&&ArmAccessFor(actor).transition,Clock::now())){
+  deferredToggle=true;return;
+ }
  bool lit,empty,autoRefill;int position;
  {std::scoped_lock g(lock);lit=state.lit;empty=!state.fuel;autoRefill=state.config.autoRefill;position=state.config.position;}
  if(!lit&&empty&&!autoRefill){NotifyEmptyFuel();return;}
@@ -395,7 +416,31 @@ void PreviewMount(RE::PlayerCharacter* p,Clock::time_point now){
  SyncLight(p,kind);
 }
 
+// The ImGui render callback must not traverse Skyrim's menu data.
+std::atomic_bool hudScreenClear{false};
+struct HudMenuEvents final : RE::BSTEventSink<RE::MenuOpenCloseEvent>{
+ RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* e,RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override{
+  if(e&&(e->opening||e->menuName=="HUD Menu"))hudScreenClear=false;
+  return RE::BSEventNotifyControl::kContinue;
+ }
+} hudMenuEvents;
+void RefreshHudScreen(){
+ auto* ui=RE::UI::GetSingleton();
+ if(!ui){hudScreenClear=false;return;}
+ RE::BSSpinLockGuard guard(ui->processMessagesLock);
+ HudVisibility screen;
+ using F=RE::UI_MENU_FLAGS;
+ for(const auto& [name,entry]:ui->menuMap){
+  auto* m=entry.menu.get();
+  if(!m||!m->OnStack())continue;
+  screen.observe(name.c_str(),m->menuFlags.any(F::kPausesGame,F::kUsesCursor,F::kUsesMenuContext,
+      F::kModal,F::kFreezeFrameBackground,F::kInventoryItemMenu,F::kApplicationMenu));
+  if(screen.blocked)break;
+ }
+ hudScreenClear=screen.visible(ui->IsShowingMenus(),ui->closingAllMenus,ui->GameIsPaused(),menuOpen.load()&&previewHud.load());
+}
 void Tick(){
+ RefreshHudScreen();
  FlushSettings();
  auto* p=RE::PlayerCharacter::GetSingleton();
  const auto now=Clock::now();
@@ -405,7 +450,7 @@ void Tick(){
  if(!playable){
 
   if(action.active())StopAction(true);
-  livearm::Cancel();livearm::SetHold(nullptr,false);deferredToggle=false;
+  livearm::Cancel();livearm::SetHold(nullptr,false);deferredToggle=false;beltDelay={};
   auto* ui=RE::UI::GetSingleton();
   if(!p||!p->Get3D(false)||p->IsDead()||!ui||ui->IsMenuOpen("Main Menu")||ui->IsMenuOpen("Loading Menu")){
    nativeLight.Clear();nativeLightActive=false;
@@ -430,7 +475,8 @@ void Tick(){
  equipObserved=true;
  if(modelChanged){
   mountAttemptKind=-1;
-  const bool pendingToggle=kind>=0&&deferredToggle;
+  const bool pendingToggle=kind>=0&&deferredToggle&&beltDelay.until==Clock::time_point{};
+  beltDelay={};
   if(action.active())StopAction(true);
   livearm::Cancel();
   deferredToggle=pendingToggle;
@@ -472,9 +518,11 @@ void Tick(){
  }
  {std::scoped_lock g(lock);wasBurning=canChange&&state.lit;}
  if(empty&&action.action==ActionCue::Snuff)StopAction(true);
- const bool animSafe=AnimSafe(p);
- livearm::Maintain(p->Get3D(false),animSafe,now);
- const bool wristOnly=IsHeldKind(kind)&&!animSafe&&WristOnlyWhileDrawn(p);
+ const auto access=ArmAccessFor(p);
+ if(!canChange&&beltDelay.until!=Clock::time_point{}){deferredToggle=false;beltDelay={};}
+ livearm::Maintain(p->Get3D(false),access,now);
+ const auto heldView=IsHeldKind(kind)?HeldViewFor(p):carry::HeldView{};
+ const bool wristOnly=!access.held&&heldView.WristOnly();
  RE::NiNode* heldParent=nullptr;
  RE::NiNode* heldGrip=nullptr;
 
@@ -497,8 +545,8 @@ void Tick(){
   }
  }
  if(!heldParent||!heldGrip||heldGrip->parent!=heldParent)heldGrip=nullptr;
- if(wristOnly&&heldGrip)carry::Restore(p,heldClone,heldGrip);
- livearm::SetHold(p->Get3D(false),IsHeldKind(kind)&&(animSafe||(wristOnly&&heldGrip)),heldParent,heldFlame?&*heldFlame:nullptr,wristOnly,heldGrip);
+ if(heldGrip)carry::Restore(p,heldClone,heldGrip,heldView);
+ livearm::SetHold(p->Get3D(false),IsHeldKind(kind)&&(access.held||(wristOnly&&heldGrip)),heldParent,heldFlame?&*heldFlame:nullptr,wristOnly,heldGrip);
  AdvanceAction(p,canChange,now);
  lastLanternKind=kind;
  if(modelChanged||pending.load()||needsRefresh.load())Apply();
@@ -510,7 +558,7 @@ SyncLight(p,kind);
  if(gearGesture){
   const auto cue=*gearGesture;
   if(now>=cue.expires||cue.kind!=kind)DropGearGesture();
-  else if(now>=cue.earliest&&!livearm::Active()&&AnimSafe(p)&&!needsRefresh.load()){
+  else if(now>=cue.earliest&&!livearm::Active()&&(cue.held?access.held:access.belt)&&!needsRefresh.load()){
    int position;{std::scoped_lock g(lock);position=state.config.position;}
    DropGearGesture();
    StartArmMotion(p,position,cue.verb,cue.held);
@@ -595,7 +643,7 @@ InputSink sink;
 void __stdcall OnMenu(SKSEMenuFramework::Model::EventType e){
  if(e==SKSEMenuFramework::Model::kOpenMenu)menuOpen=true;
  if(e==SKSEMenuFramework::Model::kCloseMenu){
-  menuOpen=false;previewHud=false;{std::scoped_lock g(lock);capture.Cancel();}
+  menuOpen=false;previewHud=false;sampleMode=0;{std::scoped_lock g(lock);capture.Cancel();}
   FlushSettings(true);if(pending.load())Queue();
  }
 }
@@ -643,12 +691,43 @@ void __stdcall Render(){
  if(xChanged||yChanged)previewHud=true;
  if(Button(Localize("HUD style: Vanilla###dwl_control_18","HUD \354\212\244\355\203\200\354\235\274: \353\260\224\353\213\220\353\235\274###dwl_control_18"))){draft.hudStyle=VanillaHud;previewHud=true;}
  SameLine();if(Button(Localize("Nordic###dwl_control_19","\353\205\270\353\245\264\353\224\225###dwl_control_19"))){draft.hudStyle=NordicHud;previewHud=true;}
+ SameLine();if(Button(Localize("Custom HUD###dwl_custom_hud","커스텀 HUD###dwl_custom_hud"))){
+  draft.hudStyle=CustomHud;previewHud=true;sampleMode=0;
+ }
+ if(draft.hudStyle==CustomHud){
+  const auto status=customSkin.status.load();
+  if(status==customhud::Status::MissingAPI)
+   TextUnformatted(Localize("Vanilla fallback. Image API unavailable.","이미지 기능을 사용할 수 없어 바닐라 HUD를 표시합니다."));
+  else if(status==customhud::Status::InvalidImage){
+   TextUnformatted(Localize("Vanilla fallback. Check this PNG and restart the game.","바닐라 HUD로 대체했습니다. 아래 PNG를 확인하고 게임을 재시작하세요."));
+   const int i=customSkin.failed.load();
+   if(i>=0&&i<=customhud::Warning)TextUnformatted(customhud::paths[i]);
+  }else{
+   TextUnformatted(Localize("Custom HUD   /   Interface/DWL/HUD/","커스텀 HUD   /   Interface/DWL/HUD/"));
+  }
+  TextUnformatted(Localize("Edit layer sizes in HUD.ini. Restart Skyrim after PNG changes.","레이어 크기는 HUD.ini에서 조정하세요. PNG 변경 후에는 게임을 재시작하세요."));
+  if(Button(Localize("Reload HUD.ini###dwl_hud_ini","HUD.ini 다시 읽기###dwl_hud_ini"))){
+   customSkin.reloadLayout=true;previewHud=true;
+  }
+  SameLine();
+  if(Button(Localize("Cycle preview###dwl_hud_sample","미리보기 전환###dwl_hud_sample"))){
+   sampleMode=(sampleMode.load()+1)%4;previewHud=true;
+  }
+  SameLine();
+  const char* sampleNames[]={Localize("Live","현재 상태"),"ON 75%","OFF 50%","ON 15%"};
+  TextUnformatted(sampleNames[sampleMode.load()]);
+ }else{
+ sampleMode=0;
  const char* skins[]={Localize("Now using: Vanilla","\355\230\204\354\236\254 \354\212\244\355\203\200\354\235\274: \353\260\224\353\213\220\353\235\274"),Localize("Now using: Nordic","\355\230\204\354\236\254 \354\212\244\355\203\200\354\235\274: \353\205\270\353\245\264\353\224\225")};
- TextUnformatted(skins[Normalize(draft).hudStyle]);
+ TextUnformatted(skins[Normalize(draft).hudStyle==NordicHud?1:0]);
+ }
  const bool sizeChanged=SliderInt(Localize("HUD size###dwl_control_20","HUD \355\201\254\352\270\260###dwl_control_20"),&draft.hudScale,25,200,"%d%%");
- const bool lengthChanged=SliderInt(Localize("HUD gauge length###dwl_control_21","HUD \352\262\214\354\235\264\354\247\200 \352\270\270\354\235\264###dwl_control_21"),&draft.hudLength,30,250,"%d%%");
- const bool heightChanged=SliderInt(Localize("HUD gauge height###dwl_control_22","HUD \352\262\214\354\235\264\354\247\200 \353\206\222\354\235\264###dwl_control_22"),&draft.hudHeight,25,300,"%d%%");
+ bool lengthChanged=false,heightChanged=false;
+ if(draft.hudStyle!=CustomHud){
+ lengthChanged=SliderInt(Localize("HUD gauge length###dwl_control_21","HUD \352\262\214\354\235\264\354\247\200 \352\270\270\354\235\264###dwl_control_21"),&draft.hudLength,30,250,"%d%%");
+ heightChanged=SliderInt(Localize("HUD gauge height###dwl_control_22","HUD \352\262\214\354\235\264\354\247\200 \353\206\222\354\235\264###dwl_control_22"),&draft.hudHeight,25,300,"%d%%");
  if(Button(Localize("Reset gauge dimensions###dwl_control_23","\352\262\214\354\235\264\354\247\200 \355\201\254\352\270\260 \354\264\210\352\270\260\355\231\224###dwl_control_23"))){draft.hudLength=100;draft.hudHeight=100;previewHud=true;}
+ }
  const bool textChanged=Checkbox(Localize("Show HUD text (title / ON / OFF)###dwl_control_24","HUD \352\270\200\354\236\220 \355\221\234\354\213\234 (\354\235\264\353\246\204 / \354\240\220\353\223\261\302\267\354\206\214\353\223\261)###dwl_control_24"),&draft.hudLabel);
  const bool valueChanged=Checkbox(Localize("Show fuel percentage###dwl_control_25","\353\202\250\354\235\200 \352\270\260\353\246\204\353\237\211 % \355\221\234\354\213\234###dwl_control_25"),&draft.hudPercent);
  if(sizeChanged||lengthChanged||heightChanged||textChanged||valueChanged)previewHud=true;
@@ -665,6 +744,7 @@ char meter[16];std::snprintf(meter,sizeof(meter),"%u%%",FuelPercent(active.fuel,
 }
 void __stdcall DrawHud(){
  using namespace ImGuiMCP;
+ if(!ready.load()||!hudScreenClear.load())return;
  Session view;HudTheme theme;float opacity=1.0f;const bool preview=menuOpen.load()&&previewHud.load();
  {
   std::scoped_lock g(lock);
@@ -682,6 +762,25 @@ void __stdcall DrawHud(){
  auto* io=GetIO();
  auto* draw=GetForegroundDrawList();
  if(!io||!draw||io->DisplaySize.x<240||io->DisplaySize.y<160)return;
+ bool custom=false;
+ if(view.config.hudStyle==CustomHud){
+  static const bool available=GetMenuFrameworkFunction<FARPROC>("LoadTexture")&&
+    GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddImage");
+  custom=customSkin.Prepare(available,customhud::CheckPng,[](const char* path){
+   return SKSEMenuFramework::LoadTexture(path);
+  });
+  if(custom){
+   theme.width=customSkin.layout.width;theme.height=customSkin.layout.height;
+   opacity*=customSkin.layout.opacity/255.f;
+   if(preview){
+    const int mode=sampleMode.load();
+    if(mode){
+     view.lit=mode!=2;
+     view.fuel=Capacity(view.config)/100u*(mode==1?75u:mode==2?50u:15u);
+    }
+   }
+  }
+ }
  const auto number=FuelNumberSlot(view.config.hudStyle,theme);
  const float scale=std::min({std::clamp(io->DisplaySize.y/1080.0f,0.85f,1.65f)*HudScaleFactor(view.config.hudScale,theme.scale),
   (io->DisplaySize.x-16.0f)/theme.width,(io->DisplaySize.y-16.0f)/theme.height});
@@ -714,16 +813,22 @@ void __stdcall DrawHud(){
     rect(std::min(x,upper.x),y,std::max(x,upper.x),z,ink,0);
    }
   };
- if(nordic)PaintNordicFuel(theme,BuildNordicMeter(theme,fraction),rect,cap,gradient);
+ if(custom){
+  customhud::Paint(customSkin.layout,view.lit,fraction,[&](customhud::Layer layer,const customhud::Part& p,float u){
+   // Crop the destination and UV together so the fill pattern never stretches.
+   ImDrawListManager::AddImage(draw,customSkin.texture[layer],xy(p.x,p.y),xy(p.x+p.w*u,p.y+p.h),
+                              ImVec2{0.f,0.f},ImVec2{u,1.f},color(p.tint));
+  });
+ }else if(nordic)PaintNordicFuel(theme,BuildNordicMeter(theme,fraction),rect,cap,gradient);
  else PaintVanillaFuel(theme,fraction,rect,cap,gradient);
  const float x=nordic?7.f:10.f,y=2.f;
- PaintHudFlask(theme,x,y,view.lit,nordic,rect);
- const auto textIn=[&](ImVec2 lo,ImVec2 hi,const std::string& label,bool alignRight){
+ if(!custom)PaintHudFlask(theme,x,y,view.lit,nordic,rect);
+ const auto textIn=[&](ImVec2 lo,ImVec2 hi,const std::string& label,bool alignRight,HudColor ink,float size){
   if(label.empty()||hi.x<=lo.x||hi.y<=lo.y)return;
   ImVec2 at=lo;
   if(clip)ImDrawListManager::PushClipRect(draw,lo,hi,true);
   if(GetMenuFrameworkFunction<FARPROC>("ImDrawList_AddText_FontPtr")){
-   float font=std::min(13.f*scale,hi.y-lo.y);
+   float font=std::min(size*scale,hi.y-lo.y);
    if(GetMenuFrameworkFunction<FARPROC>("igGetFont")&&GetMenuFrameworkFunction<FARPROC>("ImFont_CalcTextSizeA")){
     ImVec2 extent{};
     if(auto* face=GetFont()){
@@ -736,22 +841,31 @@ void __stdcall DrawHud(){
     }
    }
    const ImVec4 fine(lo.x,lo.y,hi.x,hi.y);
-   if(font>=1.f)ImDrawListManager::AddText(draw,nullptr,font,at,color(theme.label),label.c_str(),nullptr,0.f,&fine);
+   if(font>=1.f)ImDrawListManager::AddText(draw,nullptr,font,at,color(ink),label.c_str(),nullptr,0.f,&fine);
   }else if(clip&&scale>=.85f){
    if(alignRight)if(auto measure=GetMenuFrameworkFunction<void(*)(ImVec2*,const char*,const char*,bool,float)>("igCalcTextSize")){
     ImVec2 extent{};measure(&extent,label.c_str(),nullptr,false,0.f);
     at.x=std::max(lo.x,hi.x-extent.x);
    }
-   ImDrawListManager::AddText(draw,at,color(theme.label),label.c_str());
+   ImDrawListManager::AddText(draw,at,color(ink),label.c_str());
   }
   if(clip)ImDrawListManager::PopClipRect(draw);
  };
  const auto title=HudReadout(view.config.hudLabel,false,theme,view.lit,0);
+ if(custom){
+  const auto print=[&](customhud::Layer i,const std::string& value,bool right){
+   const auto& p=customSkin.layout.parts[i];
+   textIn(xy(p.x,p.y),xy(p.x+p.w,p.y+p.h),value,right,p.tint,static_cast<float>(p.font));
+  };
+  print(customhud::Label,title,false);
+  if(view.config.hudPercent)print(customhud::Percent,HudReadout(false,true,theme,view.lit,FuelPercent(view.fuel,view.config)),true);
+  return;
+ }
  const float titleRight=view.config.hudPercent?std::min(w-3.f,number.x-3.f):w-3.f;
- textIn(xy(x+(nordic?20.f:13.f),y),xy(titleRight,headerBottom),title,false);
+ textIn(xy(x+(nordic?20.f:13.f),y),xy(titleRight,headerBottom),title,false,theme.label,13.f);
  if(view.config.hudPercent){
   const auto fuel=HudReadout(false,true,theme,view.lit,FuelPercent(view.fuel,view.config));
-  textIn(xy(number.x,number.y),xy(number.right,number.bottom),fuel,true);
+  textIn(xy(number.x,number.y),xy(number.right,number.bottom),fuel,true,theme.label,13.f);
  }
 }
 
@@ -772,6 +886,7 @@ void RegisterMenu(){
  SKSEMenuFramework::SetSection("Dynamic Wearable Lantern");SKSEMenuFramework::AddSectionItem(Localize("Lantern settings","\353\236\234\355\204\264 \354\204\244\354\240\225"),Render);
 }
 void ResetTransient(){
+ hudScreenClear=false;
 
  FlushSettings(true);lastEmptyNotification={};previewHud=false;livearm::SetHold(nullptr,false);
  StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;lastFlameKind=-2;lastFlameLit=false;flameNextCheck={};
@@ -811,6 +926,7 @@ void Message(SKSE::MessagingInterface::Message* m){if(!m)return;switch(m->type){
  case SKSE::MessagingInterface::kPostPostLoad:RegisterMenu();break;
  case SKSE::MessagingInterface::kInputLoaded:if(auto* input=RE::BSInputDeviceManager::GetSingleton();input&&!sinkReady.exchange(true))input->AddEventSink(&sink);break;
  case SKSE::MessagingInterface::kDataLoaded:
+  if(auto* ui=RE::UI::GetSingleton())ui->AddEventSink<RE::MenuOpenCloseEvent>(&hudMenuEvents);
   livearm::Install();
   if(auto* events=RE::ScriptEventSourceHolder::GetSingleton())events->AddEventSink(&equipListener);
   InstallMerchantOil(plugin);

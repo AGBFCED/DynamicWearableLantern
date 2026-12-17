@@ -1,0 +1,46 @@
+Dynamic Wearable Lantern 3.6.1  /  Custom HUD and skin guide
+
+The lantern HUD hides during loading and while game menus are open. After the last menu closes, normal display rules resume. Game menus also hide the manual preview in Lantern settings.
+
+Start here
+For 3.6.0, use just the DLL patch. Otherwise use either the full 3.6.1 installer or the update over 3.5.2. Launch via SKSE. Open SKSE Menu Framework → Dynamic Wearable Lantern → Lantern settings → Custom HUD. The bundled skin is Amber. Selecting Custom HUD is optional. Existing style choices are preserved.
+Cycle preview switches between live, ON 75%, OFF 50% and ON 15%. These samples never change fuel or the actual light. Use the menu for overall position, scale, visibility, label and percentage. For individual dimensions use HUD.ini.
+To use Moon, install its ZIP as a separate MO2 mod below DWL and its update in the left pane, then restart Skyrim. Disable Moon to restore Amber.
+
+Create a skin
+Extract the Amber template and edit the files you need. Keep this structure at the root of the mod, relative to the game's Data folder.
+
+Interface/DWL/HUD/
+  HUD.ini            Layout, colors and opacity
+  Background.png     Backplate and empty track    1136 × 240
+  Frame.png          Border and tick marks        1136 × 240
+  FuelBar.png        Full gauge                    800 × 32
+  Lantern_ON.png     Lit icon                      192 × 216
+  Lantern_OFF.png    Unlit icon                    192 × 216
+  Warning.png        Below 30% fuel                 68 × 72
+
+These dimensions are examples. Use 8-bit RGBA PNG with transparency, up to 8 MiB per file and 1–2048 pixels per side. Match the target aspect ratio in HUD.ini. The right side of the fill is cropped to reflect remaining fuel. Put stationary ticks in Frame.png. Layers draw in this order — background, fill, frame, current icon, low-fuel warning, text.
+
+HUD.ini
+Save as UTF-8, up to 64 KiB. Keep section and key names case-sensitive and use integer values.
+• [Canvas] Width and Height set the layout area, independent of texture resolution. Defaults are 284 × 60. Width accepts 64–2048 and height accepts 16–1024.
+• [Background], [Frame], [FuelBar], [Lantern_ON], [Lantern_OFF] and [Warning] match their image files. [Label] and [Percent] control the status and fuel readouts.
+• X and Y are offsets right and down from the top left. Width and Height set the displayed size. Rectangles are clamped inside the canvas.
+• Red, Green and Blue range from 0 to 255. They set text colors or multiply texture colors. Use 255 for all three to preserve the original image.
+• Opacity ranges from 0 (hidden) to 255 (original opacity). Canvas, layer and fade opacity multiply together. To hide a layer, keep its PNG and set its Opacity to 0.
+• FontSize accepts 6–96 in [Label] and [Percent]. Text shrinks to fit. The language and menu font determine the text and available glyphs.
+
+Example  /  Pale blue fuel percentage
+Edit these values in the existing [Percent] section.
+
+Red=148
+Green=222
+Blue=255
+Opacity=230
+FontSize=16
+
+Save HUD.ini and click Reload HUD.ini. Restart the game after replacing PNG files or changing MO2 priority.
+
+Distribution and troubleshooting
+Zip only your modified files under Interface/DWL/HUD/ with Interface at the archive root. A skin needs no ESP or DLL. Place it below the main mod and any DWL update in MO2. A skin that replaces only two icons inherits the other files. Keep all six PNGs available in the combined installation.
+Missing images or a failed texture load select the Vanilla fallback. Check the file named in the menu. Missing HUD.ini uses the built-in layout. For an invisible HUD, check the HUD mode, preview and opacity values. A framework without the image functions falls back to Vanilla. The Vanilla and Nordic choices remain available.

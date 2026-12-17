@@ -73,6 +73,12 @@ inline M OverlayArm(const M& live,int position,MotionVerb verb,std::size_t joint
  if(amount<=0.f)return live;
  return ToM(Nlerp(ToQ(live),SampleArm(position,verb,joint,t),amount));
 }
+inline M BeltPose(const M& live,int position,MotionVerb verb,std::size_t joint,float t){
+ if(t<=0.f||t>=1.f)return live;
+ if(verb==MotionVerb::Ignite||verb==MotionVerb::Snuff)
+  return ToM(Nlerp(ToQ(live),SampleArm(position,verb,joint,t),SwitchEnvelope(t)*.68f));
+ return OverlayArm(live,position,verb,joint,t);
+}
 inline constexpr std::array<const char*,3> RightArmNames{"NPC R UpperArm [RUar]","NPC R Forearm [RLar]","NPC R Hand [RHnd]"};
 inline constexpr std::array<const char*,3> LeftArmNames{"NPC L UpperArm [LUar]","NPC L Forearm [LLar]","NPC L Hand [LHnd]"};
 constexpr const auto& ArticulatedArm(int position){return position==2?LeftArmNames:RightArmNames;}
