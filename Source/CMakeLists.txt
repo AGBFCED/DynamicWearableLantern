@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(DWL VERSION 0.3.0 LANGUAGES CXX)
+project(DWL VERSION 0.8.1.7 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(CommonLibSSE CONFIG REQUIRED)
@@ -21,3 +21,9 @@ file(CONFIGURE OUTPUT "${DWL_PCH}" CONTENT [=[
 using std::literals::string_view_literals::operator""sv;
 ]=] @ONLY)
 target_precompile_headers(DWL PRIVATE "${DWL_PCH}")
+
+
+
+if(MSVC)
+ target_compile_options(DWL PRIVATE /utf-8 /bigobj)
+endif()

@@ -16,3 +16,4 @@ int main(){
  c.Begin();assert(c.Feed(45,true,true)&&c.Take()==45&&c.Take()==-1);c.Begin();c.Cancel();assert(!c.armed&&!c.Feed(50,true,true));
  std::cout<<"PASS: state and capture tests.\n";
 }
+
