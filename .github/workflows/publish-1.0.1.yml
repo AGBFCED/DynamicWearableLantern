@@ -1,0 +1,36 @@
+name: Publish DWL 1.0.1
+on:
+  push:
+    branches: [main]
+    paths: ['dist/1.0.1/SHA256.txt']
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.repository == 'AGBFCED/DynamicWearableLantern' && github.event.before == '1a801f8dbcccefce1e0b8fdc026f56da2d3a6299'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: dist/1.0.1
+      - name: Verify the four release archives
+        working-directory: dist/1.0.1
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256.txt
+          test "$(find . -maxdepth 1 -name '*.zip' | wc -l)" -eq 4
+          for file in *.zip; do unzip -tq "$file"; done
+      - name: Publish stable version from this commit
+        working-directory: dist/1.0.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v1.0.1 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'Dynamic Wearable Lantern 1.0.1' --notes-file RELEASE.md --latest \
+            Dynamic_Wearable_Lantern_1.0.1_SE-AE_MO2_KO-EN.zip DWL_1.0.1_DLL_Update_SE-AE_MO2.zip \
+            DWL_1.0.1_Amber_Skin_MO2.zip DWL_1.0.1_Moon_Skin_MO2.zip SHA256.txt
