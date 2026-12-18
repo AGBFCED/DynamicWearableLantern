@@ -9,15 +9,15 @@ int main(){
  using namespace std::chrono_literals;
  constexpr auto drawn=ArmWindow(Weapon::kDrawn,true,false);
  constexpr auto rest=ArmWindow(Weapon::kSheathed,true,false);
- static_assert(!drawn.held&&!drawn.transition&&drawn.belt);
- static_assert(!drawn.Allows(kHeldArmPosition)&&!drawn.Allows(kHeldActionPosition));
+ static_assert(drawn.held&&!drawn.transition&&drawn.belt);
+ static_assert(drawn.Allows(kHeldArmPosition)&&!drawn.Allows(kHeldActionPosition));
  static_assert(rest.held&&rest.belt&&!rest.transition);
- static_assert(!ArmWindow(Weapon::kDrawn,true,true).belt);
+ static_assert(ArmWindow(Weapon::kDrawn,true,true).belt);
  static_assert(!ArmWindow(Weapon::kDrawn,false,false).belt);
  static_assert(!ArmAccess{}.Allows(0)&&!ArmAccess{}.Allows(kHeldArmPosition));
  for(auto phase:{Weapon::kWantToDraw,Weapon::kDrawing,Weapon::kWantToSheathe,Weapon::kSheathing}){
   auto access=ArmWindow(phase,true,false);
-  assert(access.transition&&!access.belt);
+  assert(access.transition&&access.belt&&access.held);
   BeltDelay delay;
   auto t=BeltDelay::Clock::time_point{}+2s;
   assert(delay.Wait(access.transition,t)&&delay.Wait(true,t+400ms));
@@ -44,5 +44,5 @@ int main(){
    assert(moved);
   }
  }
- std::cout<<"PASS belt draw, transition, interruption, held exclusions, 12 gestures, "<<frames<<" frames\n";
+ std::cout<<"PASS belt draw, transition, carry and compact toggle, 12 gestures, "<<frames<<" frames\n";
 }

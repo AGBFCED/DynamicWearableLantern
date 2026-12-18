@@ -7,13 +7,16 @@
 #include <optional>
 
 namespace dwl {
-enum class MotionVerb:int { Equip=0, Unequip, Ignite, Snuff };
+enum class MotionVerb:int { Equip=0, Unequip, Ignite, Snuff, Unhook, Hang };
+constexpr bool IsTransfer(MotionVerb v){return v==MotionVerb::Unhook||v==MotionVerb::Hang;}
 constexpr int MotionMs(MotionVerb verb){
  switch(verb){
  case MotionVerb::Equip:return 1100;
  case MotionVerb::Unequip:return 1030;
  case MotionVerb::Ignite:return 1000;
  case MotionVerb::Snuff:return 940;
+ case MotionVerb::Unhook:return 1500;
+ case MotionVerb::Hang:return 1450;
  }
  return 0;
 }
@@ -26,7 +29,8 @@ inline float Ease(float t){
 }
 inline float SmoothGesture(float t){
  const float x=std::clamp(t,0.f,1.f);
- return x*x*x*(10.f+x*(-15.f+6.f*x));
+ // The float polynomial can overshoot 1 slightly near the end of a blend.
+ return std::clamp(x*x*x*(10.f+x*(-15.f+6.f*x)),0.f,1.f);
 }
 inline float SwitchEnvelope(float t){
  return SmoothGesture(t/.305f)*SmoothGesture((1.f-t)/.325f);
@@ -62,6 +66,7 @@ inline M ToM(Q q){
           {2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)}}};
 }
 inline Q SampleArm(int position,MotionVerb verb,std::size_t j,float t){
+ if(IsTransfer(verb)||j>=3)return {};
  const auto& keys=kLanternKeys[std::clamp(position,0,2)][static_cast<int>(verb)];
  std::size_t i=1;
  while(i<kKeyCount-1&&keys[i].t<t)++i;

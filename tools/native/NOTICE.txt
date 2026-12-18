@@ -1,4 +1,4 @@
-Dynamic Wearable Lantern · 1.0.1 · Skyrim SE 1.5.97 / AE 1.6.1170
+Dynamic Wearable Lantern · 1.1.0 · Skyrim SE 1.5.97 / AE 1.6.1170
 
 이 개발용 패치는 0.8.1 Height Fit 원본을 사용합니다. 일반 설치는 정식 MO2 통합본을 사용하세요.
 This legacy overlay requires the 0.8.1 Height Fit base. Use the complete MO2 installer for normal installation.

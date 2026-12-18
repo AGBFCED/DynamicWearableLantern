@@ -11,6 +11,8 @@ struct Matrix{
  Matrix Transpose()const{Matrix m;for(int i=0;i<3;++i)for(int j=0;j<3;++j)m.entry[i][j]=entry[j][i];return m;}
  Matrix operator*(const Matrix& o)const{Matrix m;for(int i=0;i<3;++i)for(int j=0;j<3;++j){float x=0;for(int k=0;k<3;++k)x+=entry[i][k]*o.entry[k][j];m.entry[i][j]=x;}return m;}
 };
+using NiMatrix3=Matrix;
+inline NiPoint3 operator-(NiPoint3 a,NiPoint3 b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
 struct NiTransform{
  NiPoint3 translate{};float scale{1};Matrix rotate{};
  NiTransform Invert()const{return {{-translate.x/scale,-translate.y/scale,-translate.z/scale},1/scale,rotate.Transpose()};}

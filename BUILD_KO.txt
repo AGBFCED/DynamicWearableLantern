@@ -1,0 +1,30 @@
+DWL 1.1.0 · DLL 1.1.0.0
+
+Windows 64비트용 Visual Studio 2022 x64 Native Tools 프롬프트에서 이 폴더로 이동하세요.
+CMake 3.22 이상, Ninja, Python 3.12가 필요합니다. GitHub 소스는 아래 명령으로 의존성을 받습니다. 개발용 ZIP에 이미 있는 의존성은 유지합니다.
+
+python tools\fetch_deps.py
+tools\build_skins.cmd
+python tools\build.py
+Tests\run.cmd
+python tools\package.py "D:\DWL\Dynamic_Wearable_Lantern_1.0.1_SE-AE_MO2_KO-EN.zip" dist
+python Tests\test_unified.py dist
+
+패키지 생성에는 1.0.1 정식 한영 통합본이 필요합니다. 경로를 실제 파일 위치로 바꾸세요.
+1.1.0 통합본, 1.0.1 및 1.1 테스트판용 업데이트와 HUD 스킨 두 가지를 만듭니다. ESP, NIF, FSMP XML과 DLL이 함께 필요합니다.
+tools/native의 build_overlay.py는 이전 0.8.1 개발용 메시 도구이며 이 통합 설치본 생성에는 사용하지 않습니다.
+
+실행 파일 기준으로 빌드를 선택합니다.
+Skyrim SE 1.5.97   se\DWL.dll   SKSE64 2.0.20   Address Library SE
+Skyrim AE 1.6.1170 ae\DWL.dll   SKSE64 2.2.6    Address Library AE
+
+AE는 1.6.629 이후의 ExtraDataList, TESObjectREFR, Actor 크기를 반영하도록 cmake/AE1170.cmake에서
+빌드 디렉터리에 헤더를 생성합니다. 원본 deps는 수정하지 않습니다. SE와 AE의 오브젝트를 섞지 마세요.
+ActorValueOwner와 두 상태 필드의 위치는 SE +B0/C0/C4, AE +B8/C8/CC입니다.
+광원 ID의 출처는 https://github.com/alandtse/CommonLibSSE-NG 의 NiPointLight.h, BSShaderManager.h, ShadowSceneNode.cpp입니다.
+
+검증 범위
+실제 DLL의 SKSE 버전 메타데이터, 모의 Query/Load 거부 조건, 두 설치 파일의 구성과 C++ 테스트를 확인했습니다.
+Skyrim 내부에서의 로딩, 장착, 발도·납도, 점등·소등, 광원, FSMP, HUD, 저장 및 재불러오기는 추가 확인이 필요합니다.
+
+OAR 3.1.1을 게임에 설치하세요. 조건 API는 Source/OAR에 포함했습니다. 별도 OAR 라이브러리 링크는 필요하지 않습니다.

@@ -6,13 +6,13 @@
 namespace dwl {
 enum class SwitchMode { Blocked, Normal, Combat };
 // The caller checks playability (menus, death and loaded 3D) before
-// reading equipment. Combat suppresses gestures, not the fuel/light cue.
+// reading equipment. Combat commits the light independently of the pose.
 template<class Actor>
 SwitchMode SwitchFor(Actor* player,int kind){
  if(!player||kind<0||kind>=2*kLanternKinds||player->IsOnMount()||player->IsSwimming())return SwitchMode::Blocked;
  return player->IsInCombat()?SwitchMode::Combat:SwitchMode::Normal;
 }
-enum class ActionCue : std::uint8_t { None, Ignite, Snuff };
+enum class ActionCue : std::uint8_t { None, Ignite, Snuff, Refill };
 constexpr std::int64_t AudioLengthMs(ActionCue action){
  return action==ActionCue::Ignite?390:action==ActionCue::Snuff?365:0;
 }
@@ -22,22 +22,24 @@ struct LanternCue {
  std::int64_t audioStarted=-1;
  bool waitForMarker=false;
  bool marker=false;
- bool immediate=false;
+ bool immediate=false,keepLit=false;
  bool active() const {return action!=ActionCue::None;}
  constexpr void begin(ActionCue what,std::int64_t now,SwitchMode mode=SwitchMode::Normal){
-  action=what;started=now;audioStarted=-1;waitForMarker=false;marker=false;
-  immediate=mode==SwitchMode::Combat;
+  action=what;keepLit=false;started=now;audioStarted=-1;waitForMarker=false;marker=false;
+  immediate=what!=ActionCue::Refill&&mode==SwitchMode::Combat;
  }
  constexpr void cancel(){*this={};}
  constexpr void updateMode(SwitchMode mode){
-  if(mode==SwitchMode::Combat)immediate=true;
+  if(action!=ActionCue::Refill&&mode==SwitchMode::Combat)immediate=true;
  }
  constexpr bool audioDue(std::int64_t now) const {
-  if(action==ActionCue::None||audioStarted>=0||now<started)return false;
+  if(action==ActionCue::None||action==ActionCue::Refill||audioStarted>=0||now<started)return false;
   return immediate||!waitForMarker||now-started>=(action==ActionCue::Ignite?350:310);
  }
  constexpr void markAudio(std::int64_t now){audioStarted=now;}
  constexpr bool ready(std::int64_t now) const {
+  // Manual oil uses the ignition reach, with no ignition sound or light change.
+  if(action==ActionCue::Refill)return now>=started&&now-started>=520;
   if(action==ActionCue::None||now<started||audioStarted<0)return false;
   if(immediate)return true;
   const auto elapsed=now-started;
@@ -49,6 +51,26 @@ struct LanternCue {
  }
 };
 
+// A refill pressed while the lantern is being equipped or transferred
+// may run once afterwards. Do not carry a request into a different item.
+struct OilIntent {
+ int item=-1;
+ std::int64_t expires=0;
+ constexpr void queue(int equipped,std::int64_t now){
+  if(equipped>=0&&item<0){item=equipped;expires=now+3200;}
+ }
+ constexpr bool take(int equipped,std::int64_t now,bool free){
+  if(item<0)return false;
+  if(item!=equipped||now>=expires){*this={};return false;}
+  if(!free)return false;
+  *this={};return true;
+ }
+};
+enum class OilCheck { Ready, Full, Disabled };
+constexpr OilCheck ManualOil(const Session& s,bool fromKey){
+ if(fromKey&&s.config.autoRefill)return OilCheck::Disabled;
+ return FuelPercent(s.fuel,s.config)>=100?OilCheck::Full:OilCheck::Ready;
+}
 constexpr float EventOpacity(std::int64_t remainingMs){
  constexpr float fadeMs=680.0f;
  const float x=std::clamp(static_cast<float>(remainingMs)/fadeMs,0.0f,1.0f);

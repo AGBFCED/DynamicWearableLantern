@@ -1,6 +1,8 @@
 #pragma once
 #include <RE/Skyrim.h>
+#ifndef DWL_HOST_TEST
 #include <REL/Relocation.h>
+#endif
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -10,6 +12,7 @@
 #include "HeldMotion.h"
 #include "HeldPoseMath.h"
 #include "HeldHinge.h"
+#include "Transfer.h"
 
 namespace dwl::livearm {
 using Clock=std::chrono::steady_clock;
@@ -23,6 +26,9 @@ struct Gesture {
  bool hasFlame{},wristOnly{};
  RE::NiNode* grip{};
  std::array<RE::NiNode*,7> finger{};
+ std::array<RE::NiNode*,3> assist{};
+ heldpose::V clip{};
+ int mount=0;
 };
 inline std::atomic<std::shared_ptr<const Gesture>> current;
 inline std::atomic_bool live{false},holdLive{false};
@@ -36,6 +42,10 @@ using WorldUpdate=void(*)(RE::NiNode*,RE::NiUpdateData*);
 inline std::array<Update,3> original{};
 inline WorldUpdate worldOriginal{};
 inline thread_local RE::NiNode* inside{};
+inline thread_local bool manualPass=false;
+inline std::atomic_bool fallbackHold{false};
+inline std::atomic_uint64_t poseWrites{0},carryWrites{0},assistWrites{0};
+
 
 inline M HeldMatrix(const RE::NiMatrix3& r){
  M m{};for(unsigned y=0;y<3;++y)for(unsigned x=0;x<3;++x)m[y][x]=r.entry[y][x];return m;
@@ -56,7 +66,7 @@ inline M PoseHeldCarry(const M& base,const Gesture& hold,int joint,float age,flo
  if(!node||!node->parent||!hold.root)return base;
  const auto root=HeldMatrix(hold.root->world.rotate);
  const auto parent=HeldMatrix(node->parent->world.rotate);
- if(hold.wristOnly)return base; // While drawn only the verified DWL Grip node may move.
+ if(hold.wristOnly)return base; // The game supplies the entire torch stance.
  if(joint==2){
   if(hold.grip){
    // Gradually align the real knuckle line to the bar, with a limited wrist correction.
@@ -89,7 +99,7 @@ inline M PoseHeldAction(const M& base,const Gesture& action,const Gesture* hold,
  const auto scale=std::abs(action.root->world.scale);
  if(!(scale>.25f&&scale<4.f))return base;
  if(joint==2){
-  const float angle=WristTurn(t,action.verb==MotionVerb::Snuff);
+  const float angle=WristTurn(t,action.verb==MotionVerb::Snuff)*(action.position==kQuickPosition?.70f:1.f);
   return ToM(HeldMul(ToQ(base),HeldAxis(1,angle)));
  }
  const float a=Len(HeldSegment(action.chain[0],action.chain[1]))*scale;
@@ -131,7 +141,24 @@ inline M PoseHeldAction(const M& base,const Gesture& action,const Gesture* hold,
  return best;
 }
 
-inline bool ApplyPalmGrip(RE::NiNode* grip,const Gesture& hold){
+inline transferpose::Sample TransferSample(const Gesture& g,Clock::time_point now){
+ return transferpose::Route(g.verb==MotionVerb::Unhook,g.mount,std::chrono::duration<float>(now-g.start).count(),g.clip,g.assist[0]!=nullptr);
+}
+inline M PoseTransfer(const M& base,const Gesture& g,bool left,int j,Clock::time_point now){
+ using namespace heldpose;
+ const auto& nodes=left?g.chain:g.assist;
+ auto* n=nodes[j];
+ if(!n||!n->parent||!g.root||!nodes[0]||!nodes[0]->parent)return base;
+ const auto& root=g.root->world;
+ if(!(root.scale>.25f&&root.scale<4.f))return base;
+ const auto origin=HeldVector(nodes[0]->parent->world*nodes[0]->local.translate);
+ const auto basis=HeldMatrix(root.rotate);
+ const auto shoulder=ToLocal(basis,origin-HeldVector(root.translate))*(1.f/root.scale);
+ return transferpose::Joint(base,j,left,g.verb==MotionVerb::Unhook,TransferSample(g,now),
+  shoulder,j==2?V{}:HeldSegment(n,nodes[j+1]),Len(HeldSegment(nodes[0],nodes[1])),
+  Len(HeldSegment(nodes[1],nodes[2])),basis,HeldMatrix(n->parent->world.rotate));
+}
+inline bool ApplyPalmGrip(RE::NiNode* grip,const Gesture& hold,const Gesture* motion){
  using namespace heldpose;
  auto* hand=hold.chain[2];
  if(!grip||!grip->parent||!hand||!hand->parent||!hold.root)return false;
@@ -158,7 +185,13 @@ inline bool ApplyPalmGrip(RE::NiNode* grip,const Gesture& hold){
     contact=contact+(pinch.point-contact)*blend;
    }
  }
- const auto palm=HeldVector(hw.translate)+Apply(h,contact*hw.scale)-V{0,0,.55f*hw.scale};
+ auto palm=HeldVector(hw.translate)+Apply(h,contact*hw.scale)-V{0,0,.55f*hw.scale};
+ if(motion&&IsTransfer(motion->verb)&&motion->root==hold.root){
+  const auto path=TransferSample(*motion,Clock::now());
+  const auto& root=hold.root->world;
+  const auto target=HeldVector(root.translate)+Apply(HeldMatrix(root.rotate),path.grip*root.scale);
+  if(Len(target-palm)<75.f)palm=palm+(target-palm)*path.guide;
+ }
  auto crossbar=Apply(h,pinky-index);crossbar.z=0;
  if(Len(crossbar)<.4f){crossbar=Apply(HeldMatrix(hold.root->world.rotate),V{1,0,0});crossbar.z=0;}
  const auto anchored=FitCrown(HeldVector(pw.translate),p,pw.scale,scale,palm,crossbar);
@@ -171,7 +204,7 @@ inline bool ApplyPalmGrip(RE::NiNode* grip,const Gesture& hold){
 
 template<class Next>
 void WithGesture(RE::NiNode* node,Next&& next){
- if((!live.load(std::memory_order_relaxed)&&!holdLive.load(std::memory_order_relaxed))||inside==node){next();return;}
+ if(manualPass||(!live.load(std::memory_order_relaxed)&&!holdLive.load(std::memory_order_relaxed))||inside==node){next();return;}
  auto gesture=current.load(std::memory_order_acquire);
  auto hold=holdPose.load(std::memory_order_acquire);
  if(hold&&hold->grip==node){
@@ -180,7 +213,7 @@ void WithGesture(RE::NiNode* node,Next&& next){
   // This is the regular animation pass on the verified left-hand grip.
   // Capture the completed SMP pose before the engine refreshes its children.
   hinge::Update(node);
-  ApplyPalmGrip(node,*hold);
+  ApplyPalmGrip(node,*hold,gesture.get());
   next();
   node->local=base;inside=prior;
   return;
@@ -189,27 +222,34 @@ void WithGesture(RE::NiNode* node,Next&& next){
   const auto found=std::find(g->chain.begin(),g->chain.end(),node);
   return found==g->chain.end()?-1:static_cast<int>(found-g->chain.begin());
  };
- const int g=locate(gesture),h=locate(hold);
+ int g=locate(gesture);
+ const int h=locate(hold);
+ const bool left=g>=0;
+ if(!left&&gesture&&IsTransfer(gesture->verb)){
+  const auto& other=gesture->assist;
+  for(int j=0;j<3;++j)if(other[j]==node)g=j;
+ }
  if(g<0&&h<0){next();return;}
  const auto now=Clock::now();
  const float t=g<0?0.f:std::chrono::duration<float,std::milli>(now-gesture->start).count()/MotionMs(gesture->verb);
  const bool staged=g>=0&&t>0.f&&t<1.f;
- if(!staged&&h<0){next();return;}
+ if(!staged&&(h<0||hold->wristOnly)){next();return;}
+ if(staged&&g==0){if(left)++poseWrites;else ++assistWrites;}
+ if(h==0)++carryWrites;
  const auto base=node->local.rotate;
  M m{};
  for(std::size_t y=0;y<3;++y)for(std::size_t x=0;x<3;++x)m[y][x]=base.entry[y][x];
  M rotation=m;
  if(h>=0){
-  // Left arm anticipates the toggle, supports the case, then settles as the right arm returns.
+  // Hold the lantern steadily in the left hand for both right-hand gestures.
   const float age=std::chrono::duration<float>(now-hold->start).count();
-  const bool switching=gesture&&gesture->root==hold->root&&gesture->position==kHeldActionPosition;
-  const float phase=switching?std::chrono::duration<float,std::milli>(now-gesture->start).count()/MotionMs(gesture->verb):0.f;
-  rotation=PoseHeldCarry(m,*hold,h,age,heldpose::CarryLift(phase));
+  rotation=PoseHeldCarry(m,*hold,h,age,0.f);
  }
- else if(staged&&gesture->position==kHeldActionPosition)rotation=PoseHeldAction(m,*gesture,hold.get(),g,t);
+ if(staged&&IsTransfer(gesture->verb))rotation=PoseTransfer(rotation,*gesture,left,g,now);
+ else if(staged&&(gesture->position==kHeldActionPosition||gesture->position==kQuickPosition))rotation=PoseHeldAction(m,*gesture,hold.get(),g,t);
  else if(staged&&gesture->position==kHeldArmPosition)
-  rotation=OverlayHeldArm(m,g,gesture->verb,t,false);
- else if(staged)rotation=BeltPose(m,gesture->position,gesture->verb,g,t);
+  rotation=OverlayHeldArm(rotation,g,gesture->verb,t,false);
+ else if(staged&&h<0)rotation=BeltPose(m,gesture->position,gesture->verb,g,t);
  auto* prior=inside;
  inside=node;
  for(std::size_t y=0;y<3;++y)for(std::size_t x=0;x<3;++x)node->local.rotate.entry[y][x]=rotation[y][x];
@@ -226,6 +266,7 @@ void Pass(RE::NiNode* node,RE::NiUpdateData& data,std::uint32_t flags){
 inline void World(RE::NiNode* node,RE::NiUpdateData* data){
  WithGesture(node,[&]{worldOriginal(node,data);});
 }
+#ifndef DWL_HOST_TEST
 inline bool Install(){
  if(installed)return true;
  // Caller has gated SE 1.5.97 or AE 1.6.1170. These four indexes are
@@ -243,24 +284,28 @@ inline bool Install(){
  table.write_vfunc(0x30,World);
  installed=true;return true;
 }
+#endif
 inline void Cancel(){
  live.store(false,std::memory_order_release);
  current.store({},std::memory_order_release);
 }
 inline bool Active(){return live.load(std::memory_order_acquire);}
 inline bool ResolveChain(Gesture& g){
- const auto& names=g.position==kHeldArmPosition?LeftArmNames:ArticulatedArm(g.position);
+ const bool left=g.position==kHeldArmPosition||g.position==kTransferPosition;
+ const auto& names=left?LeftArmNames:ArticulatedArm(g.position);
  auto* root=g.root;
  for(unsigned i=0;i<g.chain.size();++i){
+  g.chain[i]=nullptr;
   if(auto* object=root->GetObjectByName(RE::BSFixedString(names[i])))g.chain[i]=object->AsNode();
-  // Do not assume a replacement node subclass dispatches the SE NiNode slots.
-  if(!g.chain[i]||*reinterpret_cast<const std::uintptr_t*>(g.chain[i])!=expectedNodeVTable)return false;
+  // Derived arm nodes can use the explicit subtree update below.
+  if(!g.chain[i]||!g.chain[i]->parent)return false;
  }
  return g.chain[0]!=g.chain[1]&&g.chain[1]!=g.chain[2]&&g.chain[0]!=g.chain[2];
 }
 inline void SetHold(RE::NiAVObject* root,bool enabled,RE::NiNode* shield=nullptr,
  const RE::NiPoint3* flameWorld=nullptr,bool wristOnly=false,RE::NiNode* grip=nullptr){
- if(!enabled||!installed||!root){
+ if(!enabled||!root){
+  fallbackHold=false;
   holdLive.store(false,std::memory_order_release);
   holdPose.store({},std::memory_order_release);return;
  }
@@ -270,7 +315,7 @@ inline void SetHold(RE::NiAVObject* root,bool enabled,RE::NiNode* shield=nullptr
  g.wristOnly=wristOnly;
  if(currentHold&&currentHold->root==root&&currentHold->chain==g.chain&&currentHold->wristOnly==wristOnly)
   g.start=currentHold->start; // Socket samples change often while walking. Never restart the lift every frame.
- if(grip&&grip->parent&&*reinterpret_cast<const std::uintptr_t*>(grip)==expectedNodeVTable){
+ if(grip&&grip->parent){
   constexpr const char* names[]={"NPC L Finger10 [LF10]","NPC L Finger11 [LF11]","NPC L Finger40 [LF40]","NPC L Finger41 [LF41]","NPC L Finger12 [LF12]","NPC L Finger01 [LF01]","NPC L Finger02 [LF02]"};
   for(unsigned i=0;i<std::size(names);++i){
    if(auto* f=root->GetObjectByName(RE::BSFixedString(names[i])))g.finger[i]=f->AsNode();
@@ -298,16 +343,88 @@ inline void SetHold(RE::NiAVObject* root,bool enabled,RE::NiNode* shield=nullptr
  holdPose.store(std::make_shared<const Gesture>(g),std::memory_order_release);
  holdLive.store(true,std::memory_order_release);
 }
+inline void RefreshSocket(RE::NiAVObject* root,RE::NiPoint3 socket,bool allowAssist){
+ auto old=current.load(std::memory_order_acquire);
+ if(!old||!root||old->root!=root||!IsTransfer(old->verb))return;
+ const auto& w=root->world;
+ if(!(w.scale>.25f&&w.scale<4.f))return;
+ const auto clip=heldpose::ToLocal(HeldMatrix(w.rotate),HeldVector(socket)-HeldVector(w.translate))*(1.f/w.scale);
+ const float delta=heldpose::Len(clip-old->clip);
+ if(!(delta<20.f&&heldpose::Len(clip)<180.f))return;
+ if(delta<.02f&&(allowAssist||!old->assist[0]))return;
+ auto g=*old;
+ g.clip=clip;
+ if(!allowAssist)g.assist={};
+ current.compare_exchange_strong(old,std::make_shared<const Gesture>(g));
+}
+inline bool BeginTransfer(RE::NiAVObject* root,const Transfer& move,Clock::time_point start,RE::NiPoint3 socket,bool allowAssist=true){
+ if(!root||!move.active()||Active())return false;
+ Gesture g{root,{},start,kTransferPosition,move.verb()};
+ if(!ResolveChain(g))return false;
+ if(allowAssist&&move.position!=2){
+  Gesture right{root,{},start,move.position,move.verb()};
+  if(ResolveChain(right))g.assist=right.chain;
+ }
+ const auto& w=root->world;
+ if(!(w.scale>.25f&&w.scale<4.f))return false;
+ g.clip=heldpose::ToLocal(HeldMatrix(w.rotate),HeldVector(socket)-HeldVector(w.translate))*(1.f/w.scale);
+ if(!(heldpose::Len(g.clip)<180.f))return false;
+ g.mount=move.position;
+ current.store(std::make_shared<const Gesture>(g),std::memory_order_release);
+ live.store(true,std::memory_order_release);
+ return true;
+}
 inline bool Begin(RE::NiAVObject* root,int position,MotionVerb verb,Clock::time_point now){
- if(!installed||!root||Active())return false;
+ if(!root||Active())return false;
  Gesture g{root,{},now,position,verb};
  if(!ResolveChain(g))return false;
  current.store(std::make_shared<const Gesture>(g),std::memory_order_release);
  live.store(true,std::memory_order_release);
  return true;
 }
+inline bool LightGesture(MotionVerb verb){return verb==MotionVerb::Ignite||verb==MotionVerb::Snuff;}
 inline void Maintain(RE::NiAVObject* root,ArmAccess access,Clock::time_point now){
  auto g=current.load(std::memory_order_acquire);
- if(g&&(!access.Allows(g->position)||g->root!=root||now-g->start>=std::chrono::milliseconds(MotionMs(g->verb))))Cancel();
+ if(!g)return;
+ const bool allowed=LightGesture(g->verb)?access.Cue(g->position):access.Allows(g->position);
+ if(!allowed||g->root!=root||now-g->start>=std::chrono::milliseconds(MotionMs(g->verb))){Cancel();return;}
+ // Resolve the live chain after a skeleton rebuild before any direct update.
+ auto checked=*g;
+ if(!ResolveChain(checked)||checked.chain!=g->chain){Cancel();return;}
+ if(IsTransfer(g->verb)&&g->assist[0]){
+  checked.position=g->mount;
+  if(!ResolveChain(checked)||checked.chain!=g->assist){Cancel();return;}
+ }
+}
+// Certain skeletons override the NiNode update slots. When no gesture reaches
+// those hooks, evaluate the same three local transforms on the game thread.
+// Restore every local on return. The next Havok pass owns the underlying pose.
+inline void Pulse(RE::NiAVObject* root){
+ auto motion=current.load();
+ auto hold=holdPose.load();
+ if(!root||(!motion&&!hold))return;
+ // Track both arms separately. A successful right-arm pass does not prove
+ // that the left hand was updated, especially once a transfer has ended.
+ static std::uint64_t mainCount=0,leftCount=0,rightCount=0;
+ auto update=[&](const Gesture& source,int position,const auto& nodes){
+  if(source.root!=root||!nodes[0]||!nodes[1]||!nodes[2])return;
+  auto probe=source;probe.position=position;
+  if(!ResolveChain(probe)||probe.chain!=nodes)return;
+  WithGesture(nodes[0],[&]{WithGesture(nodes[1],[&]{WithGesture(nodes[2],[&]{
+   manualPass=true;
+   RE::NiUpdateData data{};
+   nodes[0]->Update(data);
+   manualPass=false;
+  });});});
+ };
+ if(motion&&motion->root==root){
+  if(poseWrites.load()==mainCount)update(*motion,motion->position,motion->chain);
+  if(IsTransfer(motion->verb)&&motion->assist[0]&&assistWrites.load()==rightCount)
+   update(*motion,motion->mount,motion->assist);
+ }
+ const bool needsCarry=hold&&!hold->wristOnly&&hold->root==root&&carryWrites.load()==leftCount;
+ fallbackHold.store(needsCarry,std::memory_order_release);
+ if(needsCarry)update(*hold,kHeldArmPosition,hold->chain);
+ mainCount=poseWrites.load();leftCount=carryWrites.load();rightCount=assistWrites.load();
 }
 }

@@ -144,7 +144,7 @@ class HudArt {
     Text(ice?"MOON    /    선택 스킨":"AMBER    /    기본 제공 스킨",54+col*602,111,19,bright);
     Sample(col,0,75,true);Sample(col,1,50,false);Sample(col,2,15,true);
    }
-   Text("DWL   /   Custom HUD",50,44,30,Hex("f4ecdc"));Text("1.0.1    ·    스킨 미리보기",1184,44,19,Hex("bbc8d6"),true);
+   Text("DWL   /   Custom HUD",50,44,30,Hex("f4ecdc"));Text("1.1.0    ·    스킨 미리보기",1184,44,19,Hex("bbc8d6"),true);
    Line(Hex("485461"),1,52,79,1188,79);
    Text("예시 렌더링    /    게임 내 글꼴과 해상도에 따라 표시가 달라질 수 있습니다.",50,581,16,Hex("9baebc"));
    img.Save("HUD_Preview.png",ImageFormat.Png);

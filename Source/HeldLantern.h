@@ -28,4 +28,5 @@ constexpr bool IsHeldGripName(std::string_view n){
  return true;
 }
 constexpr int kHeldArmPosition=3,kHeldActionPosition=4;
+constexpr int kQuickPosition=5,kTransferPosition=6;
 }

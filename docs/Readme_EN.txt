@@ -1,31 +1,30 @@
-Dynamic Wearable Lantern   /   1.0.1   /   Skyrim SE 1.5.97  /  Skyrim AE 1.6.1170
+Dynamic Wearable Lantern 1.1.0
 
-The lantern HUD hides during loading and while game menus are open. After the last menu closes, normal display rules resume. Game menus also hide the manual preview in Lantern settings. Choose Custom HUD in Lantern settings to use Amber. Install Moon separately or replace the PNG files and HUD.ini in Interface/DWL/HUD/. Reload HUD.ini from the menu. Restart Skyrim for image changes. See DWL_HUD_EN.txt for skin instructions.
+Features in 1.1
+Equip one lantern and switch between belt and hand with K. Press L for the light. With automatic refills off, use ] for oil.
+The left hand holds the lantern. The right hand now operates it even in combat and with a weapon drawn. A weapon in that hand remains equipped and may follow the gesture. Crafting and general goods vendors offer seven belt lantern designs plus oil. Use the transfer key to carry a lantern in hand. Older hand item IDs remain available for existing saves.
 
-First light
-Craft a lantern at a forge or buy one from a general goods merchant. Choose an item marked (Left Hand) for hand carry or the unmarked version for belt wear. Equip one, close the menu and press L to toggle it.
-Open SKSE Menu Framework → Dynamic Wearable Lantern → Lantern settings to customize it.
+Manual refill
+In SKSE Menu Framework, open Dynamic Wearable Lantern and turn off automatic refills. Select Rebind refill key and press a key, or enter a DX code. Escape cancels. The default is ] (DX 27). Choose a separate key from toggle and transfer.
+Equip a lantern, carry oil, close the menu and press the key. When the display shows less than 100%, one oil fills the tank at the contact point of the ignition gesture. The light keeps its previous state. If the light was off, press the toggle key to light it. First person has no third-person arm motion. Enabling automatic refills disables the dedicated key.
+A key press during equip or transfer waits up to 3.2 seconds. Unequipping or opening a menu cancels a pending key request.
 
-Installation and updates
-Existing 1.0.0 users can keep their installation and place just the 1.0.1 DLL update after it. For a full installation follow the instructions below.
-Version 1.0.0 follows the 3.7.0 development build. MO2 may report a downgrade because the release numbering has restarted.
-Select the file version of SkyrimSE.exe in MO2, then select a language.
-• Skyrim SE 1.5.97 — SKSE64 2.0.20, Address Library SE
-• Skyrim AE 1.6.1170 — SKSE64 2.2.6, Address Library AE
-Use matching SKSE Menu Framework 3 and Faster HDT-SMP (FSMP) builds. Other game versions, including GOG 1.6.1179 and VR, are unsupported. The Korean menu needs a font with Korean glyphs.
-Close Skyrim. Disable the old DWL base and all DWL patches in MO2. Install this complete archive as a new mod, choose one language, enable DynamicWearableLantern.esp and launch via SKSE. To migrate settings, copy only the [Runtime] section of SKSE/Plugins/DWL.ini. Check MO2 Overwrite for older DLL or mesh overrides.
+Requirement · Open Animation Replacer (OAR) 3.1.1
+https://www.nexusmods.com/skyrimspecialedition/mods/92109
+Enable OAR and check its status in the DWL settings menu.
 
-Equipment and fuel
-• Imperial, Nordic, Dunmer, Altmer, Dwemer, Khajiiti and Argonian designs each come in two versions. Belt positions are back right, front right and front left.
-• The left-hand model uses slot 39 and the belt model uses slot 55. Shields and gear using these slots may conflict. Choose one carry type at a time.
-• Participating general goods merchants roll 1–3 lantern types and 3–10 oils at restock. If a shop has old inventory, wait for the next restock or use a forge.
-• All lanterns share one fuel reserve. One oil lasts 30 minutes by default, adjustable from 1 to 180. The light dims below 30%. Automatic refills consume oil from your inventory and are enabled by default.
-• The settings page offers manual refills, key rebinding, light brightness and range, and fuel HUD styles and positioning. Toggle input is restricted while swimming or mounted.
+Third-person motion
+The hand lantern requests Skyrim's left-hand torch stance even when unlit. No torch item, extra light or vanilla HKX files are added. Other torch replacers can affect the result. DWL uses its previous carry pose if the OAR connection or graph request fails.
+Taking the lantern takes 1.50 seconds and stowing it takes 1.45 seconds. The hand follows the belt as you move, lifting clear of the clip before the handoff. With weapons sheathed the right hand helps on right-side mounts. Drawn weapons and the left mount use a left-arm transfer.
+OAR authors can use DWL_IsHandLantern for hand carry and DWL_IsTransferringLantern for either transfer. Both apply only to the player.
 
-Release notes for 1.0.1
-You can switch hand and belt lanterns on or off during combat. The light and sound change without a reaching gesture, leaving attacks and blocks uninterrupted. Fuel use and automatic refills continue normally.
-In third person outside combat, belt gestures for equipping, unequipping, lighting and extinguishing can play with weapons drawn. Toggle input can wait up to 1.2 seconds for drawing or sheathing. Attacking or blocking interrupts the drawn belt gesture.
-The handle now connects directly to the roof eye. The belt clasp sits lower. Visibility checks continue after sheathing. Separate DLLs use the matching actor layouts to address a crash when reading player invisibility.
-In-game stability and close third-person visibility still need testing. Keep a separate save. Please include the game version, lantern name, draw and sheathe sequence, camera distance and related mods in reports. For crashes, attach a log with personal details removed.
+Use one installation route
+• For 1.0.1 or a 1.1 test build, keep the current installation enabled and place DWL_1.1.0_Update_SE-AE_MO2_KO-EN.zip below it in MO2. Let the new DLL, ESP, meshes and physics files win. DWL.ini is preserved.
+• Stable 1.1.0 includes the features of test build 1.1.4. MO2 may show a version downgrade.
+• For a fresh installation disable older versions, install Dynamic_Wearable_Lantern_1.1.0_SE-AE_MO2_KO-EN.zip and enable DynamicWearableLantern.esp. Select SE 1.5.97 with SKSE64 2.0.20 or AE 1.6.1170 with SKSE64 2.2.6. Use matching Address Library, FSMP and SKSE Menu Framework 3 builds.
 
-See DWL_ThirdPartyNotices.txt for third-party credits and licenses.
+Controls
+Craft or buy one lantern and equip it in slot 55. Use L for the light and K to take or stow the lantern. Existing bindings in SKSE Menu Framework take priority. Taking the lantern clears conflicting left-hand weapons, shields, torches, spells or two-handed weapons including bows and crossbows. Right-hand one-handed weapons remain equipped. Cleared items stay unequipped. A newly equipped offhand item stows the lantern. Blocked releases time out without repeated requests. Switching preserves light, oil, design and belt position. Gestures are for third person. Input is restricted when paused, mounted or swimming.
+
+In-game checks
+Use a separate save. Watch the equip motion after closing inventory. With a sword and shield equipped, press transfer once. Check shield release, unhook, persistent carry and return. Verify toggling both styles in combat, drawn and sheathed. Test left-hand spells, two-handed weapons and FSMP on your character.

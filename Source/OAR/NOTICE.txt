@@ -1,0 +1,13 @@
+Open Animation Replacer conditions API by Ersh and contributors
+https://github.com/ersh1/OpenAnimationReplacer/tree/main/src/API
+
+The following public mod integration files are from the Open Animation Replacer SDK.
+Git blob identifiers
+
+OpenAnimationReplacer-SharedTypes.h         162ae540eab7bcef2e51ceddbfde1135dfa243b3
+OpenAnimationReplacer-ConditionTypes.h     e43c62e33abb2f69a3c02084c950c9406dad8ce7
+OpenAnimationReplacer-ConditionTypes.cpp   de752cb5181e7c7e16058e510ef1e31019c222a5
+OpenAnimationReplacerAPI-Conditions.h      90b3ad956c18bbd2cee3ee223304b3ec830cac71
+
+DWL adds its own conditions via OARBridge.h. Install the OAR runtime separately.
+https://www.nexusmods.com/skyrimspecialedition/mods/92109
