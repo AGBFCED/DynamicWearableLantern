@@ -48,8 +48,11 @@ static_assert(sizeof(RE::NiPointLight)==0x150);
 #include "EmbeddedFlame.h"
 #include "HeldLantern.h"
 #include "SKSEMenuFramework.h"
+#include "MenuLayout.h"
 #include "TorchGraph.h"
 #include "OARBridge.h"
+#include "UIInput.h"
+#include "UI/Screens.h"
 
 namespace {
 using namespace dwl;
@@ -99,6 +102,7 @@ constexpr std::uint32_t kModeRecord=0x45444F4D;
 
 Clock::time_point transferStart{};
 std::atomic_bool transferPending{false},hudScreenClear{false};
+uiinput::Boundary uiBoundary;
 bool deferredToggle=false;
 BeltDelay beltDelay;
 std::atomic_uint timerPulse{0};
@@ -163,6 +167,7 @@ void FlushSettings(bool force=false){
  else settingsDue=Clock::now()+std::chrono::seconds(3);
 }
 std::string KeyLabel(int scan){
+ if(!ValidKey(scan))return {};
  const LONG packed=static_cast<LONG>(((scan&0x7f)<<16)|((scan&0x80)?0x01000000:0));
  wchar_t key[80]{};
  char utf8[320]{};
@@ -516,6 +521,7 @@ void RequestAction(RE::PlayerCharacter* actor,int kind,SwitchMode mode){
  {std::scoped_lock g(lock);lit=state.lit;empty=!state.fuel;autoRefill=state.config.autoRefill;position=state.config.position;}
  if(!lit&&empty&&!autoRefill){
   int code;{std::scoped_lock g(lock);code=state.config.refillKey;}
+  if(!code){RE::DebugNotification(Localize("Refill in Lantern settings.","랜턴 설정에서 기름을 보충하세요."));return;}
   auto help=std::string(Localize("Refill the lantern with ","랜턴 기름 보충 키  "))+KeyLabel(code);
   RE::DebugNotification(help.c_str());return;
  }
@@ -638,26 +644,50 @@ void PreviewMount(RE::PlayerCharacter* p,Clock::time_point now){
 struct HudMenuEvents final : RE::BSTEventSink<RE::MenuOpenCloseEvent>{
  RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* e,RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override{
   if(e&&(e->opening||e->menuName=="HUD Menu"))hudScreenClear=false;
+  if(e&&e->opening){
+   HudVisibility check;check.observe(e->menuName.c_str(),uiinput::SearchScreen(e->menuName.c_str()));
+   if(check.blocked)uiBoundary.interrupt();
+  }
   return RE::BSEventNotifyControl::kContinue;
  }
 } hudMenuEvents;
-void RefreshHudScreen(){
+// A live menu snapshot is needed both at key-down and at task execution.
+// Do not call an overlay plugin while holding the game's UI lock.
+bool KeyboardBlocked(bool updateHud=false){
  auto* ui=RE::UI::GetSingleton();
- if(!ui){hudScreenClear=false;return;}
- RE::BSSpinLockGuard guard(ui->processMessagesLock);
+ if(!ui){if(updateHud)hudScreenClear=false;return true;}
  HudVisibility screen;
+ {
+ RE::BSSpinLockGuard guard(ui->processMessagesLock);
  using F=RE::UI_MENU_FLAGS;
  for(const auto& [name,entry]:ui->menuMap){
   auto* m=entry.menu.get();
   if(!m||!m->OnStack())continue;
   screen.observe(name.c_str(),m->menuFlags.any(F::kPausesGame,F::kUsesCursor,F::kUsesMenuContext,
       F::kModal,F::kFreezeFrameBackground,F::kInventoryItemMenu,F::kApplicationMenu));
+  if(uiinput::SearchScreen(name.c_str()))screen.blocked=true;
   if(screen.blocked)break;
  }
- hudScreenClear=screen.visible(ui->IsShowingMenus(),ui->closingAllMenus,ui->GameIsPaused(),menuOpen.load()&&previewHud.load());
+ }
+ const bool blocked=uiinput::OwnsKeyboard(menuOpen.load(),ui,screen);
+ if(updateHud){
+  const bool preview=menuOpen.load()&&previewHud.load();
+  hudScreenClear=(!blocked||preview)&&screen.visible(ui->IsShowingMenus(),ui->closingAllMenus,ui->GameIsPaused(),preview);
+ }
+ return blocked;
+}
+void DiscardInput(bool blocked){
+ if(!uiBoundary.discard(blocked))return;
+ // No delayed toggle, gear release, transfer or oil debit on menu exit.
+ // Leave an already-lit lantern, its normal fuel use and its resting pose alone.
+ keyOil={};ClearRequest();FinishTransfer();retryMotion.reset();
+ deferredToggle=false;beltDelay={};
+ if(action.active())StopAction(true);
+ else if(auto gesture=livearm::current.load();gesture&&livearm::LightGesture(gesture->verb))livearm::Cancel();
 }
 void Tick(){
- RefreshHudScreen();
+ const bool inputBlocked=KeyboardBlocked(true);
+ DiscardInput(inputBlocked);
  FlushSettings();
  auto* p=RE::PlayerCharacter::GetSingleton();
  const auto now=Clock::now();
@@ -812,7 +842,7 @@ void Tick(){
 
 SyncLight(p,kind);
 
- if(gearGesture){
+ if(gearGesture&&!inputBlocked){
   const auto cue=*gearGesture;
   if(now>=cue.expires||cue.kind!=kind)DropGearGesture();
   else if(now>=cue.earliest&&!livearm::Active()&&access.visible){
@@ -820,6 +850,7 @@ SyncLight(p,kind);
    if(StartArmMotion(p,position,cue.verb,cue.held))DropGearGesture();
   }
  }
+ if(inputBlocked)return;
  PrepareTransfer(p,kind,now);
  // Never overlap an oil reach with an equip, transfer or light cue.
  const bool oilFree=canChange&&!action.active()&&!transfer.active()&&!request.active()&&
@@ -849,8 +880,15 @@ queued=false;
 void Queue(Binding input=Binding::None,bool force=false){
  auto* tasks=SKSE::GetTaskInterface();if(!tasks)return;
  auto token=generation.load();
- tasks->AddTask([token,input,force](){
+ const auto ticket=uiBoundary.stamp();
+ if(input!=Binding::None&&KeyboardBlocked()){uiBoundary.interrupt();return;}
+ tasks->AddTask([token,input,force,ticket](){
    if(token!=generation.load()||!ready.load())return;
+   if(input!=Binding::None){
+    const bool blocked=KeyboardBlocked();
+    DiscardInput(blocked);
+    if(!uiBoundary.accepts(ticket,blocked))return;
+   }
    if(input==Binding::Transfer){RequestTransfer(RE::PlayerCharacter::GetSingleton());return;}
    if(input==Binding::Light||input==Binding::Refill){
      auto* p=RE::PlayerCharacter::GetSingleton();
@@ -876,28 +914,31 @@ void QueueMountPreview(){
   PreviewMount(RE::PlayerCharacter::GetSingleton(),Clock::now());
  });
 }
+bool CaptureStroke(int code,bool down,bool keyboard){
+ Settings cfg;Binding target;int key;
+ {
+  std::scoped_lock g(lock);
+  if(!capture.Feed(code,down,keyboard))return false;
+  key=capture.Take();target=captureTarget;cfg=state.config;
+ }
+ const bool accepted=BindKey(cfg,target,key);
+ keyCollision=!accepted;
+ if(accepted)ChangeConfig(cfg);
+ return true;
+}
 bool CaptureButton(RE::InputEvent* event){
  if(!menuOpen.load()||!event)return false;
  auto* b=event->AsButtonEvent();
  if(!b)return false;
- int key=-1;bool consumed;Binding target=Binding::None;
- {
-  std::scoped_lock g(lock);
-  consumed=capture.Feed(static_cast<int>(b->GetIDCode()),b->IsDown(),b->GetDevice()==RE::INPUT_DEVICE::kKeyboard);
-  if(consumed){key=capture.Take();target=captureTarget;}
- }
- if(key>=2){
-  Settings cfg;{std::scoped_lock g(lock);cfg=state.config;}
-  keyCollision=!BindKey(cfg,target,key);if(!keyCollision.load())ChangeConfig(cfg);
- }
- return consumed;
+ return CaptureStroke(static_cast<int>(b->GetIDCode()),b->IsDown(),b->GetDevice()==RE::INPUT_DEVICE::kKeyboard);
 }
 bool __stdcall OnFrameworkInput(RE::InputEvent* event){return CaptureButton(event);}
 class InputSink final:public RE::BSTEventSink<RE::InputEvent*> {
  public: RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* events,RE::BSTEventSource<RE::InputEvent*>*) override {
    if(!events)return RE::BSEventNotifyControl::kContinue;
    if(menuOpen.load()){
-      if(!frameworkInput.load())for(auto* e=*events;e;e=e->next)if(CaptureButton(e))break;
+      // Either SMF or the game sink may see a key first. Feed disarms on the first press.
+      for(auto* e=*events;e;e=e->next)if(CaptureButton(e))break;
       return RE::BSEventNotifyControl::kContinue;
    }
    if(!ready.load()||Paused())return RE::BSEventNotifyControl::kContinue;
@@ -913,138 +954,72 @@ class InputSink final:public RE::BSTEventSink<RE::InputEvent*> {
      Queue(input);return RE::BSEventNotifyControl::kContinue;
     }
    }
-   if(pressed&&pending.load())Queue();
+   if(pressed&&pending.load()
+      &&!KeyboardBlocked()
+   )Queue();
    return RE::BSEventNotifyControl::kContinue;
  }
 };
 InputSink sink;
 void __stdcall OnMenu(SKSEMenuFramework::Model::EventType e){
- if(e==SKSEMenuFramework::Model::kOpenMenu)menuOpen=true;
+ if(e==SKSEMenuFramework::Model::kOpenMenu){
+  menuOpen=true;
+  uiBoundary.interrupt();
+ }
  if(e==SKSEMenuFramework::Model::kCloseMenu){
-  menuOpen=false;previewHud=false;sampleMode=0;{std::scoped_lock g(lock);capture.Cancel();}
+  // Some SMF builds process the Escape close command before input listeners.
+  // Only a pending capture may clear its own binding in this path.
+  bool waiting;{std::scoped_lock g(lock);waiting=capture.armed;}
+  if(waiting&&(GetAsyncKeyState(VK_ESCAPE)&0x8000))CaptureStroke(1,true,true);
+  menuOpen=false;previewHud=false;sampleMode=0;keyCollision=false;
+  {std::scoped_lock g(lock);capture.Cancel();}
   FlushSettings(true);if(pending.load())Queue();
  }
 }
 void __stdcall Render(){
  using namespace ImGuiMCP;
- Session active;bool armed,writeFailed;Binding target;
- {std::scoped_lock g(lock);active=state;armed=capture.armed;target=captureTarget;writeFailed=settingsWriteFailed;}
+ Session active;bool writeFailed;menu::Panel panel;
+ {
+  std::scoped_lock g(lock);
+  active=state;writeFailed=settingsWriteFailed;
+  if(capture.armed)panel.listening=captureTarget;
+ }
+ panel.canCapture=menuOpen.load()&&(frameworkInput.load()||sinkReady.load());
+ panel.collision=keyCollision.load();
+ const bool priorCollision=panel.collision;
+ panel.preview=previewHud.load();panel.sample=sampleMode.load();
  Settings draft=active.config;
- TextUnformatted(Localize("Seven wearable lanterns / three mount presets / shared fuel tank","\353\236\234\355\204\264 7\354\242\205 / \354\236\245\354\260\251 \354\234\204\354\271\230 3\352\263\263 / \354\227\260\353\243\214 \352\263\265\354\234\240"));
- if(Button(Localize("Back Right###dwl_control_1","\353\222\244 \354\230\244\353\245\270\354\252\275###dwl_control_1")))draft.position=0;
- SameLine();if(Button(Localize("Front Right###dwl_control_2","\354\225\236 \354\230\244\353\245\270\354\252\275###dwl_control_2")))draft.position=1;
- SameLine();if(Button(Localize("Front Left###dwl_control_3","\354\225\236 \354\231\274\354\252\275###dwl_control_3")))draft.position=2;
- const char* positions[]={Localize("Back Right","\353\222\244 \354\230\244\353\245\270\354\252\275"),Localize("Front Right","\354\225\236 \354\230\244\353\245\270\354\252\275"),Localize("Front Left","\354\225\236 \354\231\274\354\252\275")};
- TextUnformatted(positions[Normalize(draft).position]);
- const auto keyText=std::string(Localize("Current toggle key: ","\355\230\204\354\236\254 \354\240\220\353\223\261\302\267\354\206\214\353\223\261 \355\202\244: "))+KeyLabel(active.config.hotkey);
- TextUnformatted(keyText.c_str());
- if(!oar::ready.load())TextUnformatted(Localize("Torch pose needs Open Animation Replacer 3.1.1 (using DWL pose).","횃불 모션에 OAR 3.1.1이 필요합니다. 현재 DWL 자세를 사용합니다."));
- else if(oar::native.load())TextUnformatted(Localize("OAR connected | Skyrim torch pose active","OAR 연결됨 · 스카이림 횃불 자세 사용 중"));
- else TextUnformatted(Localize("OAR connected | Torch pose ready","OAR 연결됨 · 횃불 자세 대기 중"));
- if((frameworkInput.load()||sinkReady.load())&&menuOpen.load()&&Button(armed&&target==Binding::Light?Localize("Restart key capture###dwl_key_capture","\355\202\244 \354\236\205\353\240\245 \353\213\244\354\213\234 \353\260\233\352\270\260###dwl_key_capture"):Localize("Rebind toggle key###dwl_key_capture","\354\240\220\353\223\261\302\267\354\206\214\353\223\261 \355\202\244 \353\263\200\352\262\275###dwl_key_capture"))){
-  std::scoped_lock g(lock);captureTarget=Binding::Light;keyCollision=false;capture.Begin();
- }
- const auto carryText=std::string(Localize("Hand / belt key: ","손 ↔ 허리 전환 키: "))+KeyLabel(active.config.transferKey);
- TextUnformatted(carryText.c_str());
- if((frameworkInput.load()||sinkReady.load())&&menuOpen.load()&&
-    Button(Localize("Rebind hand / belt key###dwl_transfer_key","손 ↔ 허리 전환 키 변경###dwl_transfer_key"))){
-  std::scoped_lock g(lock);captureTarget=Binding::Transfer;keyCollision=false;capture.Begin();
- }
- if(armed){
-  if(target==Binding::Refill)TextUnformatted(Localize("Binding manual refill","수동 기름 보충 키 입력 중"));
-  if(target==Binding::Transfer)TextUnformatted(Localize("Binding hand / belt transfer","손 ↔ 허리 전환 키 입력 중"));
-  TextUnformatted(Localize("Press the new key. Escape cancels. Do not use the framework menu key.","\354\203\210 \355\202\244\353\245\274 \353\210\204\353\245\264\354\204\270\354\232\224. Esc\353\241\234 \354\267\250\354\206\214\355\225\240 \354\210\230 \354\236\210\354\212\265\353\213\210\353\213\244. \355\224\204\353\240\210\354\236\204\354\233\214\355\201\254 \353\251\224\353\211\264 \355\202\244\353\212\224 \354\247\200\354\240\225\355\225\230\354\247\200 \353\247\210\354\204\270\354\232\224."));
-  if(Button(Localize("Cancel capture###dwl_control_4","\355\202\244 \354\247\200\354\240\225 \354\267\250\354\206\214###dwl_control_4"))){std::scoped_lock g(lock);capture.Cancel();}
- }
- // Number input remains available even if an older SMF intercepts keyboard capture.
- int keyCode=draft.hotkey;
- if(InputInt(Localize("Toggle key (DX code / fallback)###dwl_control_5","\354\240\220\353\223\261\302\267\354\206\214\353\223\261 \355\202\244 (\353\214\200\354\262\264 DX \354\275\224\353\223\234)###dwl_control_5"),&keyCode,0,0,ImGuiInputTextFlags_EnterReturnsTrue))keyCollision=!BindKey(draft,Binding::Light,keyCode);
- int carryCode=draft.transferKey;
- if(InputInt(Localize("Hand / belt key (DX code)###dwl_carry_dx","손 ↔ 허리 전환 키 (DX 코드)###dwl_carry_dx"),&carryCode,0,0,ImGuiInputTextFlags_EnterReturnsTrue))keyCollision=!BindKey(draft,Binding::Transfer,carryCode);
- SliderInt(Localize("Burn time per oil (minutes)###dwl_control_6","\352\270\260\353\246\204 1\352\260\234 \354\202\254\354\232\251 \354\213\234\352\260\204 (\353\266\204)###dwl_control_6"),&draft.burnMinutes,1,180);
- Checkbox(Localize("Automatically refill when empty###dwl_control_7","\352\270\260\353\246\204\354\235\264 \353\226\250\354\226\264\354\247\200\353\251\264 \354\236\220\353\217\231 \353\263\264\354\266\251###dwl_control_7"),&draft.autoRefill);
- if(!draft.autoRefill){
-  const auto label=std::string(Localize("Refill key: ","수동 기름 보충 키: "))+KeyLabel(draft.refillKey);
-  TextUnformatted(label.c_str());
-  if((frameworkInput.load()||sinkReady.load())&&menuOpen.load()&&
-     Button(Localize("Rebind refill key###dwl_refill_key","기름 보충 키 변경###dwl_refill_key"))){
-   std::scoped_lock g(lock);captureTarget=Binding::Refill;keyCollision=false;capture.Begin();
-  }
-  int refillCode=draft.refillKey;
-  if(InputInt(Localize("Refill key (DX code)###dwl_refill_dx","기름 보충 키 (DX 코드)###dwl_refill_dx"),&refillCode,0,0,ImGuiInputTextFlags_EnterReturnsTrue))
-   keyCollision=!BindKey(draft,Binding::Refill,refillCode);
-  TextUnformatted(Localize("Uses one oil and keeps the current light state.","기름 1개를 사용합니다. 불은 켜거나 끄지 않습니다."));
- }
- if(keyCollision.load())TextUnformatted(Localize("Use different keys (DX 2-255).","기능마다 서로 다른 키를 지정하세요 (DX 2~255)."));
- SliderInt(Localize("Light range###dwl_control_8","\352\264\221\354\233\220 \353\262\224\354\234\204###dwl_control_8"),&draft.lightRadius,100,700);
- SliderInt(Localize("Light brightness###dwl_control_9","\352\264\221\354\233\220 \353\260\235\352\270\260###dwl_control_9"),&draft.lightBrightness,25,250,"%d%%");
- TextUnformatted(Localize("Brightness fades automatically below 30% fuel.","\353\202\250\354\235\200 \352\270\260\353\246\204\354\235\264 30% \353\257\270\353\247\214\354\235\264\353\251\264 \353\266\210\353\271\233\354\235\264 \354\236\220\353\217\231\354\234\274\353\241\234 \354\225\275\355\225\264\354\247\221\353\213\210\353\213\244."));
- if(Button(Localize("HUD Always###dwl_control_10","HUD \355\225\255\354\203\201 \355\221\234\354\213\234###dwl_control_10")))draft.hudMode=Always;
- SameLine();if(Button(Localize("HUD Events###dwl_control_11","HUD \354\235\264\353\262\244\355\212\270 \355\221\234\354\213\234###dwl_control_11")))draft.hudMode=EventOnly;
- SameLine();if(Button(Localize("HUD Off###dwl_control_12","HUD \354\210\250\352\271\200###dwl_control_12")))draft.hudMode=Off;
- SameLine();if(Button(Localize("HUD While Lit###dwl_control_13","HUD \354\240\220\353\223\261 \354\244\221 \355\221\234\354\213\234###dwl_control_13")))draft.hudMode=WhileLit;
- const char* modes[]={Localize("HUD always visible while worn","\353\236\234\355\204\264\354\235\204 \354\236\245\354\260\251\355\225\230\353\251\264 HUD\353\245\274 \355\225\255\354\203\201 \355\221\234\354\213\234\355\225\251\353\213\210\353\213\244."),Localize("HUD on equip, refill, ON / OFF and below 30%","\354\236\245\354\260\251\302\267\353\263\264\354\266\251\302\267\354\240\220\353\223\261\302\267\354\206\214\353\223\261, \353\230\220\353\212\224 \352\270\260\353\246\204\354\235\264 30% \353\257\270\353\247\214\354\234\274\353\241\234 \353\226\250\354\226\264\354\247\210 \353\225\214 HUD\353\245\274 \355\221\234\354\213\234\355\225\251\353\213\210\353\213\244."),Localize("HUD hidden","HUD\353\245\274 \354\210\250\352\271\201\353\213\210\353\213\244."),Localize("HUD while lit, with a slow fade after switching off","\354\240\220\353\223\261 \354\244\221\354\227\220 HUD\353\245\274 \355\221\234\354\213\234\355\225\230\352\263\240 \354\206\214\353\223\261\355\225\230\353\251\264 \354\204\234\354\204\234\355\236\210 \354\210\250\352\271\201\353\213\210\353\213\244.")};
- TextUnformatted(modes[Normalize(draft).hudMode]);
- SliderInt(Localize("HUD Events / OFF fade time (seconds)###dwl_control_14","HUD \354\235\264\353\262\244\355\212\270 \355\221\234\354\213\234 / \354\206\214\353\223\261 \355\216\230\354\235\264\353\223\234 \354\213\234\352\260\204 (\354\264\210)###dwl_control_14"),&draft.hudSeconds,1,30);
- TextUnformatted(Localize("Switching off: fully visible to invisible over this many seconds (Events / While Lit).","\354\247\201\354\240\221 \354\206\214\353\223\261\355\225\230\353\251\264 \354\204\244\354\240\225\355\225\234 \354\213\234\352\260\204 \353\217\231\354\225\210 HUD\352\260\200 \354\204\234\354\204\234\355\236\210 \354\202\254\353\235\274\354\247\221\353\213\210\353\213\244 (\354\235\264\353\262\244\355\212\270 / \354\240\220\353\223\261 \354\244\221)."));
- TextUnformatted(Localize("Other events: total display time, including their usual short fade.","\352\267\270 \354\231\270 \354\235\264\353\262\244\355\212\270\354\227\220\353\212\224 \353\201\235\354\235\230 \354\247\247\354\235\200 \355\216\230\354\235\264\353\223\234\353\245\274 \355\217\254\355\225\250\355\225\234 \354\240\204\354\262\264 \355\221\234\354\213\234 \354\213\234\352\260\204\354\236\205\353\213\210\353\213\244."));
- const bool xChanged=SliderInt(Localize("HUD horizontal position###dwl_control_15","HUD \352\260\200\353\241\234 \354\234\204\354\271\230###dwl_control_15"),&draft.hudX,0,100,"%d%%");
- const bool yChanged=SliderInt(Localize("HUD vertical position###dwl_control_16","HUD \354\204\270\353\241\234 \354\234\204\354\271\230###dwl_control_16"),&draft.hudY,0,100,"%d%%");
- bool preview=previewHud.load();
- if(Checkbox(Localize("Preview HUD position###dwl_control_17","HUD \354\234\204\354\271\230 \353\257\270\353\246\254\353\263\264\352\270\260###dwl_control_17"),&preview))previewHud=preview;
- if(xChanged||yChanged)previewHud=true;
- if(Button(Localize("HUD style: Vanilla###dwl_control_18","HUD \354\212\244\355\203\200\354\235\274: \353\260\224\353\213\220\353\235\274###dwl_control_18"))){draft.hudStyle=VanillaHud;previewHud=true;}
- SameLine();if(Button(Localize("Nordic###dwl_control_19","\353\205\270\353\245\264\353\224\225###dwl_control_19"))){draft.hudStyle=NordicHud;previewHud=true;}
- SameLine();if(Button(Localize("Custom HUD###dwl_custom_hud","커스텀 HUD###dwl_custom_hud"))){
-  draft.hudStyle=CustomHud;previewHud=true;sampleMode=0;
- }
- if(draft.hudStyle==CustomHud){
+ menu::Draw(draft,active.fuel,panel,KeyLabel,[]{
   const auto status=customSkin.status.load();
   if(status==customhud::Status::MissingAPI)
-   TextUnformatted(Localize("Vanilla fallback. Image API unavailable.","이미지 기능을 사용할 수 없어 바닐라 HUD를 표시합니다."));
+   TextUnformatted(Localize("Image API unavailable. Using Vanilla.","이미지 기능을 사용할 수 없어 바닐라 HUD를 표시합니다."));
   else if(status==customhud::Status::InvalidImage){
-   TextUnformatted(Localize("Vanilla fallback. Check this PNG and restart the game.","바닐라 HUD로 대체했습니다. 아래 PNG를 확인하고 게임을 재시작하세요."));
+   TextUnformatted(Localize("Check the PNG and restart Skyrim.","아래 PNG를 확인하고 게임을 다시 시작하세요."));
    const int i=customSkin.failed.load();
    if(i>=0&&i<=customhud::Warning)TextUnformatted(customhud::paths[i]);
-  }else{
-   TextUnformatted(Localize("Custom HUD   /   Interface/DWL/HUD/","커스텀 HUD   /   Interface/DWL/HUD/"));
   }
-  TextUnformatted(Localize("Edit layer sizes in HUD.ini. Restart Skyrim after PNG changes.","레이어 크기는 HUD.ini에서 조정하세요. PNG 변경 후에는 게임을 재시작하세요."));
-  if(Button(Localize("Reload HUD.ini###dwl_hud_ini","HUD.ini 다시 읽기###dwl_hud_ini"))){
-   customSkin.reloadLayout=true;previewHud=true;
-  }
-  SameLine();
-  if(Button(Localize("Cycle preview###dwl_hud_sample","미리보기 전환###dwl_hud_sample"))){
-   sampleMode=(sampleMode.load()+1)%4;previewHud=true;
-  }
-  SameLine();
-  const char* sampleNames[]={Localize("Live","현재 상태"),"ON 75%","OFF 50%","ON 15%"};
-  TextUnformatted(sampleNames[sampleMode.load()]);
- }else{
- sampleMode=0;
- const char* skins[]={Localize("Now using: Vanilla","\355\230\204\354\236\254 \354\212\244\355\203\200\354\235\274: \353\260\224\353\213\220\353\235\274"),Localize("Now using: Nordic","\355\230\204\354\236\254 \354\212\244\355\203\200\354\235\274: \353\205\270\353\245\264\353\224\225")};
- TextUnformatted(skins[Normalize(draft).hudStyle==NordicHud?1:0]);
+ });
+ if(panel.cancel||panel.start!=Binding::None){
+  std::scoped_lock g(lock);
+  if(panel.cancel)capture.Cancel();
+  else if(menuOpen.load()){captureTarget=panel.start;capture.Begin();}
  }
- const bool sizeChanged=SliderInt(Localize("HUD size###dwl_control_20","HUD \355\201\254\352\270\260###dwl_control_20"),&draft.hudScale,25,200,"%d%%");
- bool lengthChanged=false,heightChanged=false;
- if(draft.hudStyle!=CustomHud){
- lengthChanged=SliderInt(Localize("HUD gauge length###dwl_control_21","HUD \352\262\214\354\235\264\354\247\200 \352\270\270\354\235\264###dwl_control_21"),&draft.hudLength,30,250,"%d%%");
- heightChanged=SliderInt(Localize("HUD gauge height###dwl_control_22","HUD \352\262\214\354\235\264\354\247\200 \353\206\222\354\235\264###dwl_control_22"),&draft.hudHeight,25,300,"%d%%");
- if(Button(Localize("Reset gauge dimensions###dwl_control_23","\352\262\214\354\235\264\354\247\200 \355\201\254\352\270\260 \354\264\210\352\270\260\355\231\224###dwl_control_23"))){draft.hudLength=100;draft.hudHeight=100;previewHud=true;}
+ if(panel.collision!=priorCollision)keyCollision=panel.collision;
+ if(panel.reload)customSkin.reloadLayout=true;
+ if(panel.refill)refillRequested=true;
+ previewHud=panel.preview;sampleMode=panel.sample;
+ if(draft!=active.config){
+  // A key event can arrive on the input thread while a slider is being drawn.
+  if(!panel.reset){
+   std::scoped_lock g(lock);
+   if(draft.hotkey==active.config.hotkey)draft.hotkey=state.config.hotkey;
+   if(draft.transferKey==active.config.transferKey)draft.transferKey=state.config.transferKey;
+   if(draft.refillKey==active.config.refillKey)draft.refillKey=state.config.refillKey;
+  }
+  ChangeConfig(draft);
  }
- const bool textChanged=Checkbox(Localize("Show HUD text (title / ON / OFF)###dwl_control_24","HUD \352\270\200\354\236\220 \355\221\234\354\213\234 (\354\235\264\353\246\204 / \354\240\220\353\223\261\302\267\354\206\214\353\223\261)###dwl_control_24"),&draft.hudLabel);
- const bool valueChanged=Checkbox(Localize("Show fuel percentage###dwl_control_25","\353\202\250\354\235\200 \352\270\260\353\246\204\353\237\211 % \355\221\234\354\213\234###dwl_control_25"),&draft.hudPercent);
- if(sizeChanged||lengthChanged||heightChanged||textChanged||valueChanged)previewHud=true;
-
-if(Button(Localize("Refill with one Lantern Oil###dwl_control_28","\353\236\234\355\204\264 \352\270\260\353\246\204 1\352\260\234\353\241\234 \353\263\264\354\266\251###dwl_control_28"))){refillRequested=true;}
- if(Button(Localize("Restore defaults###dwl_control_29","\352\270\260\353\263\270\352\260\222\354\234\274\353\241\234 \353\220\230\353\217\214\353\246\254\352\270\260###dwl_control_29")))draft=Settings{};
- if(draft!=active.config)ChangeConfig(draft);
  FlushSettings();
- if(writeFailed)TextUnformatted(Localize("INI write failed; settings still apply to this game session.","INI \355\214\214\354\235\274\354\227\220 \354\240\200\354\236\245\355\225\230\354\247\200 \353\252\273\355\226\210\354\212\265\353\213\210\353\213\244. \354\247\200\352\270\210 \354\213\244\355\226\211 \354\244\221\354\235\270 \352\262\214\354\236\204\354\227\220\353\212\224 \354\204\244\354\240\225\354\235\264 \354\240\201\354\232\251\353\220\251\353\213\210\353\213\244."));
-
-char meter[16];std::snprintf(meter,sizeof(meter),"%u%%",FuelPercent(active.fuel,active.config));
- ProgressBar(static_cast<float>(active.fuel)/Capacity(active.config),ImVec2(180,0),meter);
-
+ if(writeFailed)TextUnformatted(Localize("Unable to save DWL.ini. Settings apply this session.","DWL.ini 저장 실패. 이번 실행에만 설정이 적용됩니다."));
 }
 void __stdcall DrawHud(){
  using namespace ImGuiMCP;
@@ -1237,7 +1212,10 @@ void Load(SKSE::SerializationInterface* io){
 }
 void Message(SKSE::MessagingInterface::Message* m){if(!m)return;switch(m->type){
  case SKSE::MessagingInterface::kPostLoad:oar::Connect();break;
- case SKSE::MessagingInterface::kPostPostLoad:RegisterMenu();break;
+ case SKSE::MessagingInterface::kPostPostLoad:
+  RegisterMenu();
+  uiinput::Connect();
+  break;
  case SKSE::MessagingInterface::kInputLoaded:if(auto* input=RE::BSInputDeviceManager::GetSingleton();input&&!sinkReady.exchange(true))input->AddEventSink(&sink);break;
  case SKSE::MessagingInterface::kDataLoaded:
   if(auto* ui=RE::UI::GetSingleton())ui->AddEventSink<RE::MenuOpenCloseEvent>(&hudMenuEvents);

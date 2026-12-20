@@ -45,7 +45,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -c "import sys; sys.path.insert(0,'tools'); import package; package.checked_dll('${{ matrix.target }}')"
           $dll = '${{ matrix.target }}/DWL.dll'
-          if ((Get-Item $dll).VersionInfo.ProductVersion -ne '1.1.0') { throw 'Unexpected DLL version' }
+          if ((Get-Item $dll).VersionInfo.ProductVersion -ne '1.1.2') { throw 'Unexpected DLL version' }
           New-Item -ItemType Directory -Force artifact/SKSE/Plugins | Out-Null
           Copy-Item $dll artifact/SKSE/Plugins/DWL.dll
       - uses: actions/upload-artifact@v4

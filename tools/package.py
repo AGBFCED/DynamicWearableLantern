@@ -1,4 +1,4 @@
-"""Pack DWL 1.1.0 from the full 1.0.1 release archive."""
+"""Pack DWL 1.1.2 from the full 1.0.1 release archive."""
 from unify import unified
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
@@ -10,7 +10,7 @@ RUNTIMES={'se':('Skyrim SE 1.5.97','2.0.20',0x01050610),'ae':('Skyrim AE 1.6.117
 DLL='SKSE/Plugins/DWL.dll'
 XML='fomod/ModuleConfig.xml'
 INFO='fomod/info.xml'
-def checked_dll(rt):
+def checked_dll(rt,version=0x01010020):
  b=(ROOT/rt/'DWL.dll').read_bytes()
  assert b[:2]==b'MZ' and b'c:\\users\\' not in b.lower()
  def u32(offset):return struct.unpack_from('<I',b,offset)[0]
@@ -31,11 +31,15 @@ def checked_dll(rt):
   exports[b[name:b.index(b'\0',name)]]=pos(u32(funcs+4*u16(ordinals+2*i)))
  assert all(('SKSEPlugin_'+k).encode() in exports for k in ('Query','Load','Version'))
  v=exports[b'SKSEPlugin_Version']
- assert u32(v)==1 and u32(v+4)==0x01010000 and b[v+8:v+12]==b'DWL\0'
+ assert u32(v)==1 and u32(v+4)==version and b[v+8:v+12]==b'DWL\0'
  assert u32(v+0x304)==0 and u32(v+0x308)==(4 if rt=='ae' else 0)
  assert struct.unpack_from('<16I',b,v+0x30c)==(RUNTIMES[rt][2],)+(0,)*15
  for name in (b'RequestPluginAPI_Conditions',b'DWL_IsHandLantern',b'DWL_IsTransferringLantern',b'torchEquip',b'torchForceEquip',b'torchUnequip'):
   assert name in b
+ for name in ('Modex.dll','PrismaUI.dll','dmenu.dll'):
+  assert name.encode('utf-16-le') in b
+ for name in ('RequestPluginAPI','dMenu_IsMenuOpen','MagicMenu','InventoryMenu','SearchMenu','Esc를 누르면 이 키 지정이 해제됩니다.'):
+  assert name.encode('utf8') in b
  assert b'Data/Interface/DWL/HUD/HUD.ini' in b
  print(rt,hex(u32(v+0x30c)),sha256(b).hexdigest())
  return b
@@ -61,14 +65,14 @@ def version_step(update):
  for rt,(name,skse,_) in RUNTIMES.items():
   p=ET.SubElement(plugins,'plugin',name=name)
   edition=rt.upper()
-  note=('1.0.1 본편 또는 1.1 테스트판 아래에 설치하세요. 기존 DWL.ini를 유지합니다.\nInstall after DWL 1.0.1 or a 1.1 test build. Keeps DWL.ini.\n\n' if update else '')
+  note=('1.0.1 또는 1.1 테스트판 아래에 설치하세요. 기존 DWL.ini를 유지합니다.\nInstall after DWL 1.0.1 or a 1.1 test build. Keeps DWL.ini.\n\n' if update else '')
   ET.SubElement(p,'description').text=note+'필수 모드 / Required · Open Animation Replacer (OAR) 3.1.1\n\n'+f'{name}  ·  SKSE64 {skse}  ·  Address Library ({edition})\n\nSkyrimSE.exe 파일 버전이 {name.split()[-1]}인 경우에만 선택하세요. 게임 버전에 맞는 FSMP와 SKSE Menu Framework 3을 사용하세요.\n\nChoose this only for SkyrimSE.exe {name.split()[-1]}. Use matching FSMP and SKSE Menu Framework 3 builds. Other versions and VR are unsupported.'
   ET.SubElement(ET.SubElement(p,'files'),'folder',source='Runtime/'+edition,destination='',priority='2')
   ET.SubElement(ET.SubElement(p,'typeDescriptor'),'type',name='Optional')
  return s
 def test(zipfile,dlls,old,update):
  with ZipFile(zipfile) as z:
-  cfg=ET.fromstring(z.read(XML));assert ET.fromstring(z.read(INFO)).findtext('Version')=='1.1.0'
+  cfg=ET.fromstring(z.read(XML));assert ET.fromstring(z.read(INFO)).findtext('Version')=='1.1.2'
   groups=cfg.findall('./installSteps/installStep/optionalFileGroups/group')
   assert all('Open Animation Replacer' in p.findtext('description') for p in groups[0].findall('plugins/plugin'))
   assert len(groups)==2
@@ -117,7 +121,7 @@ def main(oldzip,out):
  for update in (False,True):
   files=({k:b for k,b in full.items() if k in delta or k.startswith(('Language/','Core/DWL_HUD_'))} if update else dict(full))
   cfg=ET.fromstring(old[XML])
-  cfg.find('moduleName').text='Dynamic Wearable Lantern 1.1.0'+(' · Update for 1.0.1 / 1.1 Test' if update else '')
+  cfg.find('moduleName').text='Dynamic Wearable Lantern 1.1.2'+(' · Update for 1.0.1 / 1.1 Test' if update else '')
   steps=cfg.find('installSteps')
   steps.remove(steps.find('installStep'))
   if update:
@@ -127,17 +131,49 @@ def main(oldzip,out):
   steps.insert(0,version_step(update))
   files[XML]=xml(cfg)
   info=ET.fromstring(old[INFO])
-  info.find('Version').text='1.1.0'
+  info.find('Version').text='1.1.2'
   info.find('Name').text=cfg.findtext('moduleName')
   info.find('Description').text='Skyrim SE 1.5.97 / Skyrim AE 1.6.1170 · Requires Open Animation Replacer 3.1.1 · '+('Requires DWL 1.0.1 or a 1.1 test build' if update else 'Complete install · 한국어 / English')
   files[INFO]=xml(info)
   for rt,b in dlls.items():files['Runtime/'+rt.upper()+'/'+DLL]=b
-  path=out/('DWL_1.1.0_Update_SE-AE_MO2_KO-EN.zip' if update else 'Dynamic_Wearable_Lantern_1.1.0_SE-AE_MO2_KO-EN.zip')
+  path=out/('DWL_1.1.2_Update_SE-AE_MO2_KO-EN.zip' if update else 'Dynamic_Wearable_Lantern_1.1.2_SE-AE_MO2_KO-EN.zip')
   save(path,files)
   test(path,dlls,full,update)
+ # The stable 1.1.0 build needs a DLL-only update. Preserve both INIs and the ESP.
+ cfg=ET.fromstring(old[XML])
+ name='Dynamic Wearable Lantern 1.1.2 · DLL update for 1.1.0 / 1.1.1'
+ cfg.find('moduleName').text=name
+ cfg.remove(cfg.find('requiredInstallFiles'))
+ steps=cfg.find('installSteps')
+ steps.clear()
+ steps.set('order','Explicit')
+ step=version_step(False)
+ for d in step.findall('optionalFileGroups/group/plugins/plugin/description'):
+  d.text='DWL 1.1.0 또는 1.1.1 아래에 설치하세요. 메뉴와 검색 중에 랜턴 단축키를 차단합니다.\nInstall below DWL 1.1.0 or 1.1.1. Blocks lantern shortcuts in menus and search fields.\n\n'+d.text
+ steps.append(step)
+ info=ET.fromstring(old[INFO])
+ info.find('Name').text=name
+ info.find('Version').text='1.1.2'
+ info.find('Description').text='Menu and input update for DWL 1.1.0 / 1.1.1'
+ files={XML:xml(cfg),INFO:xml(info)}
+ for rt,b in dlls.items():files['Runtime/'+rt.upper()+'/'+DLL]=b
+ path=out/'DWL_1.1.2_DLL_Update_SE-AE_MO2.zip'
+ save(path,files)
+ with ZipFile(path) as patch:
+  tree=ET.fromstring(patch.read(XML))
+  groups=tree.findall('installSteps/installStep/optionalFileGroups/group')
+  assert len(groups)==1 and groups[0].get('type')=='SelectExactlyOne'
+  choices=groups[0].findall('plugins/plugin/files/folder')
+  assert len(choices)==2 and len(patch.namelist())==4
+  for rt,choice in zip(RUNTIMES,choices):
+   assert choice.get('destination')=='' and patch.read(choice.get('source')+'/'+DLL)==dlls[rt]
+   assert '랜턴 손, 허리 전환 키 변경'.encode() in dlls[rt]
+   assert 'OAR 연결됨'.encode() not in dlls[rt] and b'OAR connected' not in dlls[rt]
+   assert b'igSeparatorText' in dlls[rt] and b'Esc clears this shortcut' in dlls[rt]
+   print('PASS',rt,'DLL update')
  for name in ('Amber','Moon'):
   folder=ROOT/name
   skin={p.relative_to(folder).as_posix():p.read_bytes() for p in folder.rglob('*') if p.is_file()}
   assert len(skin)==7 and all(k.startswith('Interface/DWL/HUD/') for k in skin)
-  save(out/f'DWL_1.1.0_{name}_Skin_MO2.zip',skin)
+  save(out/f'DWL_1.1.2_{name}_Skin_MO2.zip',skin)
 if __name__=='__main__':main(Path(sys.argv[1]),Path(sys.argv[2]))

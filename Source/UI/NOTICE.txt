@@ -1,0 +1,14 @@
+Optional Skyrim UI integrations for SE 1.5.97 and AE 1.6.1170
+
+Modex API v3.0.0, revision 1
+https://github.com/patchulidev/ModExplorerMenu/blob/v3.0.0/include/ModexAPI.h
+https://github.com/patchulidev/ModExplorerMenu/blob/v3.0.0/include/ModexAPI.cpp
+
+PrismaUI API, interface V1
+https://github.com/PrismaUI-SKSE/example-skse-plugin/blob/main/src/PrismaUI_API.h
+The included header uses GetModuleHandleW explicitly for this project's build flags.
+
+dMenu NG optional menu state query
+https://github.com/c0kadam/dmenu-NG/blob/main/src/include/dmenu_api.h
+
+Headers are provided for mod integration by their respective authors. No third-party plugin binaries are included.

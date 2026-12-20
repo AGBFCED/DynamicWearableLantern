@@ -1,11 +1,19 @@
 # CommonLibSSE-NG 3.5.3 supports pre/post-629 AE through offset-based
 # accessors. DWL also uses Actor's inherited interfaces. Materialize the
 # 1170 layout so their compiler-generated this adjustments agree with them.
-foreach(header E/ExtraDataList T/TESObjectREFR A/Actor)
+foreach(header E/ExtraDataList T/TESObjectREFR A/Actor U/UserEvents C/ControlMap)
  set(source "${lib}/include/RE/${header}.h")
  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
  file(READ "${source}" contents)
- if(header STREQUAL "E/ExtraDataList")
+ # SKSE 2.2.6 GameInput.h, InputManager. The extra context shifts both
+ # the priority stack and the text entry counter by one pointer on 1170.
+ if(header STREQUAL "U/UserEvents")
+  string(REPLACE "kFavor," "kMarketplace,\n\t\t\t\tkFavor," contents "${contents}")
+  string(REPLACE "kTotal = 17" "kTotal = 18" contents "${contents}")
+  string(REPLACE "kNone = 18" "kNone = 19" contents "${contents}")
+ elseif(header STREQUAL "C/ControlMap")
+  string(REPLACE "sizeof(ControlMap) == 0x128" "sizeof(ControlMap) == 0x130" contents "${contents}")
+ elseif(header STREQUAL "E/ExtraDataList")
   # The virtual destructor on newer runtimes adds a vptr. These objects
   # belong to the engine. Reserve space without introducing a local vtable.
   string(REPLACE "#ifndef ENABLE_SKYRIM_AE\n\t\t~BaseExtraList();"

@@ -19,11 +19,14 @@ struct Settings {
  int refillKey=27; // ]
  constexpr bool operator==(const Settings&) const = default;
 };
+// A persisted zero means the player deliberately left this action unbound.
+// Missing INI entries still use the defaults in Settings.
+constexpr bool ValidKey(int code){return code>=2&&code<=255;}
 constexpr Settings Normalize(Settings s) {
  if(s.position<0||s.position>2)s.position=0;
- if(s.hotkey<2||s.hotkey>255)s.hotkey=38;
- if(s.transferKey<2||s.transferKey>255||s.transferKey==s.hotkey)s.transferKey=s.hotkey==37?38:37;
- if(s.refillKey<2||s.refillKey>255||s.refillKey==s.hotkey||s.refillKey==s.transferKey){
+ if(s.hotkey&&!ValidKey(s.hotkey))s.hotkey=38;
+ if(s.transferKey&&(!ValidKey(s.transferKey)||s.transferKey==s.hotkey))s.transferKey=s.hotkey==37?38:37;
+ if(s.refillKey&&(!ValidKey(s.refillKey)||s.refillKey==s.hotkey||s.refillKey==s.transferKey)){
   for(int code:{27,26,25})if(code!=s.hotkey&&code!=s.transferKey){s.refillKey=code;break;}
  }
  s.burnMinutes=std::clamp(s.burnMinutes,1,180);
@@ -145,12 +148,13 @@ struct Session {
 };
 enum class Binding { None, Light, Transfer, Refill };
 constexpr Binding KeyAction(const Settings& s,int code){
+ if(!ValidKey(code))return Binding::None;
  if(code==s.hotkey)return Binding::Light;
  if(code==s.transferKey)return Binding::Transfer;
  return !s.autoRefill&&code==s.refillKey?Binding::Refill:Binding::None;
 }
 constexpr bool BindKey(Settings& s,Binding target,int key){
- if(key<2||key>255||target==Binding::None||(target==Binding::Refill&&s.autoRefill))return false;
+ if((key!=0&&!ValidKey(key))||target==Binding::None||(target==Binding::Refill&&s.autoRefill))return false;
  const auto existing=KeyAction(s,key);
  if(existing!=Binding::None&&existing!=target)return false;
  if(target==Binding::Refill)s.refillKey=key;
@@ -163,7 +167,7 @@ struct Capture {
  bool armed=false; int code=-1;
  void Begin(){armed=true;code=-1;}
  void Cancel(){armed=false;code=-1;}
- bool Feed(int k,bool down,bool keyboard){if(!armed||!down||!keyboard||k<1||k>255)return false;armed=false;code=k==1?-1:k;return true;}
+ bool Feed(int k,bool down,bool keyboard){if(!armed||!down||!keyboard||k<1||k>255)return false;armed=false;code=k==1?0:k;return true;}
  int Take(){auto v=code;code=-1;return v;}
 };
 }

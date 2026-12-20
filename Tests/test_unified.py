@@ -7,7 +7,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from unify import base,legacy,records,get,verify_mesh
 assert __debug__
 path=Path(sys.argv[1])
-with ZipFile(path/'Dynamic_Wearable_Lantern_1.1.0_SE-AE_MO2_KO-EN.zip') as z, ZipFile(path/'DWL_1.1.0_Update_SE-AE_MO2_KO-EN.zip') as u:
+with ZipFile(path/'Dynamic_Wearable_Lantern_1.1.2_SE-AE_MO2_KO-EN.zip') as z, ZipFile(path/'DWL_1.1.2_Update_SE-AE_MO2_KO-EN.zip') as u:
  assert not z.testzip() and not u.testzip()
  assert not any(p.endswith('/DWL.ini') for p in u.namelist())
  for p in u.namelist():

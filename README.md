@@ -1,6 +1,6 @@
-# Dynamic Wearable Lantern 1.1.0
+# Dynamic Wearable Lantern 1.1.2
 
-[정식판 다운로드 · Download](https://github.com/AGBFCED/DynamicWearableLantern/releases/tag/v1.1.0) · [한국어 안내](docs/Readme_KO.txt) · [English guide](docs/Readme_EN.txt) · [변경 기록](CHANGELOG.md)
+[GitHub Releases](https://github.com/AGBFCED/DynamicWearableLantern/releases) · [한국어 안내](docs/Readme_KO.txt) · [English guide](docs/Readme_EN.txt) · [변경 기록](CHANGELOG.md)
 
 | SkyrimSE.exe | SKSE64 | Address Library |
 | --- | --- | --- |
@@ -8,6 +8,10 @@
 | Skyrim AE 1.6.1170 | 2.2.6 | AE |
 
 ## 한국어
+
+인벤토리, 마법 메뉴, 콘솔, Modex 등에서 검색하거나 메뉴를 조작할 때 점등·소등, 손과 허리 전환, 수동 보충 단축키가 작동하지 않습니다. 메뉴를 닫은 뒤 새로 누른 키만 처리합니다.
+
+키 변경 중 Esc로 선택한 단축키를 해제합니다. 취소를 누르면 기존 키를 유지합니다.
 
 랜턴 한 개를 허리에 걸거나 손에 들 수 있습니다. 대장간과 잡화상인에게서는 허리 랜턴 7종과 기름을 구할 수 있습니다. 기존 손 랜턴은 세이브 호환을 위해 유지했습니다.
 
@@ -19,15 +23,20 @@
 
 **MO2 설치** 시 SE 1.5.97 또는 AE 1.6.1170과 언어를 선택하세요.
 
-- 새 설치는 **Dynamic_Wearable_Lantern_1.1.0** 통합본을 사용하세요.
-- 1.0.1 또는 1.1 테스트판 사용자는 기존 설치를 유지하고 **DWL_1.1.0_Update**를 아래에 배치하세요. 기존 DWL.ini는 유지됩니다. 정식 1.1.0에 1.1.4 테스트판 기능이 포함되어 있어 MO2의 버전 표시가 낮아질 수 있습니다.
+- 1.1.0 또는 1.1.1 사용자는 기존 모드를 켜 두고 **DWL_1.1.2_DLL_Update**를 아래에 배치하세요. 이전 DLL 패치는 꺼도 됩니다.
+- 새 설치는 **Dynamic_Wearable_Lantern_1.1.2** 통합본을 사용하세요.
+- 1.0.1 또는 1.1 테스트판 사용자는 기존 설치를 유지하고 **DWL_1.1.2_Update**를 아래에 배치하세요. 기존 DWL.ini는 유지됩니다. 정식 1.1.2에 1.1.4 테스트판 기능이 포함되어 있어 MO2의 버전 표시가 낮아질 수 있습니다.
 - Amber와 Moon은 선택 사항입니다. 커스텀 HUD의 기본 스킨은 Amber입니다.
 
 ## English
 
+Lantern toggling, carry switching and manual refills ignore shortcuts in menus and search fields, including Inventory, Magic, Console and Modex. Press the key again after returning to gameplay.
+
+Press Esc while rebinding to clear the selected shortcut. Click Cancel to keep it. Install the DLL Update below DWL 1.1.0 or 1.1.1 in MO2.
+
 Use **K** to move a lantern between your belt and left hand, and **L** to switch the light in or out of combat. With automatic refills disabled, **`]`** uses one oil without changing the light state. All three keys are configurable. Taking the lantern clears conflicting equipment and leaves it unequipped. Existing hand lantern IDs remain compatible with old saves.
 
-Install matching SKSE64, Address Library, FSMP, SKSE Menu Framework 3 and Open Animation Replacer 3.1.1. Choose SE 1.5.97 or AE 1.6.1170 and your language in MO2. Use the full installer for a new setup or place the Update below 1.0.1 or a 1.1 test build to preserve DWL.ini. Stable 1.1.0 includes the features of test build 1.1.4. Amber and Moon are optional HUD skins.
+Install matching SKSE64, Address Library, FSMP, SKSE Menu Framework 3 and Open Animation Replacer 3.1.1. Choose SE 1.5.97 or AE 1.6.1170 and your language in MO2. Use the full installer for a new setup or place the Update below 1.0.1 or a 1.1 test build to preserve DWL.ini. Stable 1.1.2 includes the features of test build 1.1.4. Amber and Moon are optional HUD skins.
 
 [HUD 제작 안내](HUD_KO.txt) · [Custom HUD](HUD_EN.txt) · [게임 확인 항목](docs/native/TEST.md)
 
@@ -44,4 +53,4 @@ python tools\package.py dist\1.0.1\Dynamic_Wearable_Lantern_1.0.1_SE-AE_MO2_KO-E
 python Tests\test_unified.py packages
 ~~~
 
-The packager uses the previous full 1.0.1 release as the base for the shared assets. The OAR conditions API is included under [Source/OAR](Source/OAR/NOTICE.txt). The runtime is installed separately. Local tests cover DLL metadata, arm poses, fuel and installer contents. Verify in-game rendering and physics on your setup.
+The packager uses the previous full 1.0.1 release as the base for the shared assets. The OAR conditions API is included under [Source/OAR](Source/OAR/NOTICE.txt). The runtime is installed separately. [Optional UI integrations](Source/UI/NOTICE.txt) do not require any additional mods. Local tests cover DLL metadata, arm poses, fuel and installer contents. Verify in-game rendering and physics on your setup.

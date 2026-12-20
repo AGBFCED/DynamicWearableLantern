@@ -17,7 +17,7 @@ BEGIN
    VALUE "InternalName", "DWL\0"
    VALUE "OriginalFilename", "DWL.dll\0"
    VALUE "ProductName", "Dynamic Wearable Lantern\0"
-   VALUE "ProductVersion", "1.1.0\0"
+   VALUE "ProductVersion", "@PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.@PROJECT_VERSION_PATCH@\0"
   END
  END
  BLOCK "VarFileInfo"

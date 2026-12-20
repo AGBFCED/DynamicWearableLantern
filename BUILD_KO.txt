@@ -1,4 +1,4 @@
-DWL 1.1.0 · DLL 1.1.0.0
+DWL 1.1.2 · DLL 1.1.2.0
 
 Windows 64비트용 Visual Studio 2022 x64 Native Tools 프롬프트에서 이 폴더로 이동하세요.
 CMake 3.22 이상, Ninja, Python 3.12가 필요합니다. GitHub 소스는 아래 명령으로 의존성을 받습니다. 개발용 ZIP에 이미 있는 의존성은 유지합니다.
@@ -11,7 +11,7 @@ python tools\package.py "D:\DWL\Dynamic_Wearable_Lantern_1.0.1_SE-AE_MO2_KO-EN.z
 python Tests\test_unified.py dist
 
 패키지 생성에는 1.0.1 정식 한영 통합본이 필요합니다. 경로를 실제 파일 위치로 바꾸세요.
-1.1.0 통합본, 1.0.1 및 1.1 테스트판용 업데이트와 HUD 스킨 두 가지를 만듭니다. ESP, NIF, FSMP XML과 DLL이 함께 필요합니다.
+1.1.2 통합본, 1.1.0과 1.1.1용 DLL 업데이트, 1.0.1 및 1.1 테스트판용 업데이트와 HUD 스킨 두 가지를 만듭니다. ESP, NIF, FSMP XML과 DLL이 함께 필요합니다.
 tools/native의 build_overlay.py는 이전 0.8.1 개발용 메시 도구이며 이 통합 설치본 생성에는 사용하지 않습니다.
 
 실행 파일 기준으로 빌드를 선택합니다.

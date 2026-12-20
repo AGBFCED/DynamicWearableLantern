@@ -15,7 +15,7 @@ int main(){
  s.config.autoRefill=false;
  assert(ManualOil(s,true)==OilCheck::Full);
  assert(KeyAction(s.config,27)==Binding::Refill);
- for(int k:{0,1,37,38,256})assert(!BindKey(s.config,Binding::Refill,k));
+ for(int k:{-1,1,37,38,256})assert(!BindKey(s.config,Binding::Refill,k));
  Capture c;c.Begin();assert(c.Feed(25,true,true));
  assert(BindKey(s.config,Binding::Refill,c.Take()));
  assert(KeyAction(s.config,25)==Binding::Refill&&KeyAction(s.config,27)==Binding::None);
