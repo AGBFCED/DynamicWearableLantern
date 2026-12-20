@@ -1,6 +1,7 @@
 #include "UIInput.h"
 #include "State.h"
 #include <vector>
+#include <string>
 #include <cassert>
 #include <iostream>
 using namespace dwl;
@@ -28,6 +29,21 @@ int main(){
   Focus f;f.menu=menu;ObserveControls(f,&map);ObserveOverlays(f,&explorer,&prisma,dmenu);return f.blocked();
  };
  assert(!blocked());
+ // Use runtime strings so that the check also covers optimized comparisons.
+ for(auto name:{"InventoryMenu","MagicMenu","SearchMenu"}){
+  std::string buffer=std::string(name)+"!";
+  auto exact=std::string_view(buffer).substr(0,buffer.size()-1);
+  for(auto candidate:{exact,std::string_view(buffer)}){
+   HudVisibility snapshot;
+   snapshot.observe(candidate,SearchScreen(candidate));
+   for(int key:{24,26,27}){
+    auto action=KeyAction(settings,key);
+    assert(action!=Binding::None);
+    Boundary gate;
+    assert(gate.accepts(gate.stamp(),blocked(snapshot.blocked))==(candidate!=exact));
+   }
+  }
+ }
  for(auto field:{&Focus::menu,&Focus::paused,&Focus::closing,&Focus::text,&Focus::ignored,
     &Focus::context,&Focus::frozen,&Focus::framework,&Focus::modex,&Focus::prisma,&Focus::dmenu}){
   Focus f;f.*field=true;assert(f.blocked());

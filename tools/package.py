@@ -38,8 +38,12 @@ def checked_dll(rt,version=0x01010020):
   assert name in b
  for name in ('Modex.dll','PrismaUI.dll','dmenu.dll'):
   assert name.encode('utf-16-le') in b
- for name in ('RequestPluginAPI','dMenu_IsMenuOpen','MagicMenu','InventoryMenu','SearchMenu','Esc를 누르면 이 키 지정이 해제됩니다.'):
-  assert name.encode('utf8') in b
+ # MSVC can inline short string_view comparisons as immediate operands.
+ # Test menu recognition in test_ui_input.cpp, not via the PE string table.
+ inlined=[name for name in ('MagicMenu','InventoryMenu','SearchMenu') if name.encode() not in b]
+ if inlined:print(rt,'menu names without contiguous literals:',', '.join(inlined))
+ for name in ('RequestPluginAPI','dMenu_IsMenuOpen','Esc를 누르면 이 키 지정이 해제됩니다.'):
+  assert name.encode('utf8') in b, (rt,'Missing API or UI string',ascii(name))
  assert b'Data/Interface/DWL/HUD/HUD.ini' in b
  print(rt,hex(u32(v+0x30c)),sha256(b).hexdigest())
  return b
