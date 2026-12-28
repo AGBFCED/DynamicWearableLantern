@@ -1,0 +1,55 @@
+name: Publish DWL 1.1.3
+on:
+  push:
+    branches: [main]
+    paths: ['dist/1.1.3/SHA256.txt']
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.repository == 'AGBFCED/DynamicWearableLantern' && github.event.before == '8b8754043d928cbbbd56f68838c86e55676080f4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: dist/1.1.3
+      - name: Verify the five release archives
+        working-directory: dist/1.1.3
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256.txt
+          test "$(find . -maxdepth 1 -name '*.zip' | wc -l)" -eq 5
+          for file in *.zip; do unzip -tq "$file"; done
+      - name: Publish stable version from this commit
+        working-directory: dist/1.1.3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v1.1.3 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'Dynamic Wearable Lantern 1.1.3' --notes-file RELEASE.md --latest \
+            Dynamic_Wearable_Lantern_1.1.3_SE-AE_MO2_KO-EN.zip DWL_1.1.3_Update_SE-AE_MO2_KO-EN.zip \
+            DWL_1.1.3_DLL_Update_SE-AE_MO2.zip DWL_1.1.3_Amber_Skin_MO2.zip DWL_1.1.3_Moon_Skin_MO2.zip SHA256.txt
+          gh release view v1.1.3 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets \
+            --jq '[.isDraft, .isPrerelease, (.assets | length)] | @tsv' | grep -Fx $'false\tfalse\t6'
+      - name: Verify latest tag and compare downloaded release assets
+        working-directory: dist/1.1.3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" = v1.1.3 ] &&
+               gh release download v1.1.3 --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/dwl-check" --clobber; then
+              cmp SHA256.txt "$RUNNER_TEMP/dwl-check/SHA256.txt"
+              cd "$RUNNER_TEMP/dwl-check"
+              sha256sum --check --strict SHA256.txt
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
