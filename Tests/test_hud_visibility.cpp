@@ -32,5 +32,30 @@ int main(){
   if(stack&2)snapshot.observe("Dialogue Menu",false);
   assert(snapshot.visible(true,false,false,false)==(stack==0));
  }
+ dwl::HudReveal reveal;
+ long long time=0;
+ auto frame=[&](bool visible=true,float alpha=1.f,int ms=10,int epoch=1){
+  return reveal.sample(time+=ms,epoch,visible,alpha);
+ };
+ for(int i=0;i<400;++i)assert(frame(false)==0.f);
+ for(int i=0;i<600;++i)assert(frame(true,0.f)==0.f);
+ assert(frame()==0.f&&frame(true,1.f,22000)==0.f);
+ for(int i=0;i<150;++i)assert(frame()==0.f);
+ float previous=0.f;
+ for(int i=0;i<95;++i){
+  const float opacity=frame();
+  assert(opacity>previous&&opacity-previous<.017f);
+  previous=opacity;
+ }
+ assert(previous==1.f&&frame()==1.f);
+ assert(frame(true,.34f)==.34f&&frame(false)==0.f&&frame()==0.f);
+ for(int i=0;i<36;++i)frame();
+ assert(frame()==1.f);
+ // A second load may complete without any intermediate draw calls.
+ assert(frame(true,1.f,18000,2)==0.f);
+ for(int i=0;i<170;++i)frame(true,1.f,10,2);
+ assert(frame(true,1.f,10,2)>0.f);
+ assert(frame(true,1.f,10,3)==0.f);
+ std::puts("PASS native HUD alpha, blackout, stalled render, repeated loads, fade and menu resume");
  std::puts("PASS: HUD visibility, nested menus, no-pause menus, loading and preview.");
 }

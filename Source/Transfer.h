@@ -48,12 +48,63 @@ using namespace heldpose;
 struct Sample {
  V grip,lead;
  float left,right,guide,roll;
+ bool across=false;
 };
+// The right hand is occupied. A direct IK target on the rear hook sends
+// the left forearm through the ribs. Keep its approach on the near face
+// of the body and let the lantern round the hip to meet it.
+inline Sample RightBelt(float t,float duration,int pos,V clip){
+ const bool rear=pos==0;
+ const float u=Ease((t-.485f)/.635f),v=1.f-u;
+ const float rise=SmoothGesture((t-.485f)/.24f);
+ const V outside{std::max(clip.x+5.f,rear?34.f:20.f),rear?5.f:21.f,clip.z};
+ const V front{rear?17.f:9.f,33.f,clip.z+7.f};
+ const V finish{-12.f,26.f,clip.z+11.f};
+ V grip=clip*(v*v*v)+outside*(3.f*v*v*u)+front*(3.f*v*u*u)+finish*(u*u*u);
+ grip.z+=rise*4.5f;
+ const float across=SmoothGesture((t-.115f)/.345f);
+ const V ready{-14.f,23.f,clip.z+12.f};
+ const V receive{rear?14.f:11.f,18.f,clip.z+5.f};
+ const auto waiting=ready+(receive-ready)*across+V{0,3.f,0}*(4.f*across*(1.f-across));
+ const float match=SmoothGesture((t-(rear?.66f:.53f))/(rear?.225f:.24f));
+ const auto lead=waiting+(grip-waiting)*match;
+ const float relax=SmoothGesture((t-1.075f)/(duration-1.11f));
+ const float weight=SmoothGesture((t-.01f)/.25f)*(1.f-relax);
+ const float guide=SmoothGesture((t-.08f)/.30f)*(1.f-SmoothGesture((t-.965f)/.29f));
+ return {grip,lead,weight,0.f,guide,.08f+.14f*across-.15f*rise,true};
+}
+// Search the safe portion of the reach with the actual upper arm and
+// forearm lengths. Mirror the existing right-arm torso test for the left.
+inline Reach LeftAcross(V shoulder,V goal,float a,float b){
+ if(!(a>1.f&&b>1.f))return {};
+ const auto mirror=[](V v){return V{-v.x,v.y,v.z};};
+ const float side=-shoulder.x-.14f*a,front=std::max(0.f,shoulder.y)+.36f*a;
+ const V start{shoulder.x-.08f*a,front+.53f*a,shoulder.z-.58f*a};
+ goal.y=std::max(goal.y,front+.23f*a);
+ const auto solve=[&](float w){
+  const auto result=ReachGoal(shoulder,start+(goal-start)*w,{-1.f,1.30f,-.6f},a,b);
+  const V elbow=shoulder+result.upper,wrist=elbow+result.lower;
+  if(!ClearTorso(mirror(shoulder),mirror(elbow),side,front)||
+     !ClearTorso(mirror(elbow),mirror(wrist),side,front))return Reach{};
+  return result;
+ };
+ auto best=solve(1.f);
+ if(Len(best.upper)>1.f)return best;
+ best=solve(0.f);
+ float lo=0.f,hi=1.f;
+ for(int i=0;i<10;++i){
+  const float mid=(lo+hi)*.5f;
+  const auto test=solve(mid);
+  if(Len(test.upper)>1.f){lo=mid;best=test;}else hi=mid;
+ }
+ return best;
+}
 // The two routes share a stationary contact window at the hook. Move out
 // before crossing the body and ease back into the live game's hand pose.
 inline Sample Route(bool take,int pos,float seconds,V clip,bool assist=true){
  const float duration=.001f*MotionMs(take?MotionVerb::Unhook:MotionVerb::Hang);
  const float t=take?seconds:duration-seconds;
+ if(!assist&&(pos==0||pos==1))return RightBelt(t,duration,pos,clip);
  const float reach=SmoothGesture((t-.01f)/.39f);
  const float lift=SmoothGesture((t-.49f)/.24f);
  const float sweep=SmoothGesture((t-.57f)/.50f);
@@ -77,7 +128,8 @@ inline M Joint(const M& base,int joint,bool left,bool take,const Sample& pose,
  if(joint==2)return ToM(HeldMul(ToQ(base),HeldAxis(1,(take?-pose.roll:pose.roll)*amount*(left?1.f:-1.f))));
  const float side=left?-1.f:1.f;
  const auto goal=(left?pose.lead:pose.grip)+V{side*2.6f,-2.8f,1.9f};
- const auto bones=ReachGoal(shoulder,goal,{side,.55f,-.65f},upper,lower);
+ const auto bones=left&&pose.across?LeftAcross(shoulder,goal,upper,lower):
+    ReachGoal(shoulder,goal,{side,.55f,-.65f},upper,lower);
  const auto dir=joint==0?bones.upper:bones.lower;
  return Len(dir)>1.f?Aim(base,limb,ToLocal(parent,Apply(root,dir)),amount*.98f):base;
 }

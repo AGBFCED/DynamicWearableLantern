@@ -101,6 +101,8 @@ void ClearRequest(){request={};preparing=false;}
 constexpr std::uint32_t kModeRecord=0x45444F4D;
 
 Clock::time_point transferStart{};
+std::atomic_uint64_t hudLoad{1};
+std::atomic<float> hudNative{0.f};
 std::atomic_bool transferPending{false},hudScreenClear{false};
 uiinput::Boundary uiBoundary;
 bool deferredToggle=false;
@@ -643,7 +645,8 @@ void PreviewMount(RE::PlayerCharacter* p,Clock::time_point now){
 // hudScreenClear is also read on the game queue during transfers.
 struct HudMenuEvents final : RE::BSTEventSink<RE::MenuOpenCloseEvent>{
  RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* e,RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override{
-  if(e&&(e->opening||e->menuName=="HUD Menu"))hudScreenClear=false;
+  if(e&&e->menuName=="Loading Menu"){hudScreenClear=false;++hudLoad;}
+  else if(e&&(e->opening||e->menuName=="HUD Menu"))hudScreenClear=false;
   if(e&&e->opening){
    HudVisibility check;check.observe(e->menuName.c_str(),uiinput::SearchScreen(e->menuName.c_str()));
    if(check.blocked)uiBoundary.interrupt();
@@ -653,12 +656,24 @@ struct HudMenuEvents final : RE::BSTEventSink<RE::MenuOpenCloseEvent>{
 } hudMenuEvents;
 // A live menu snapshot is needed both at key-down and at task execution.
 // Do not call an overlay plugin while holding the game's UI lock.
+// Read the vanilla HUD from the game task only. The always-open Fader
+// Menu is not by itself evidence of a blackout.
+float NativeHudOpacity(const RE::GPtr<RE::HUDMenu>& menu){
+ if(!menu||!menu->uiMovie||!menu->uiMovie->GetVisible())return 0.f;
+ const auto& root=menu->GetRuntimeData().root;
+ RE::GFxValue::DisplayInfo info{};
+ if(!root.IsDisplayObject()||!root.GetDisplayInfo(&info))return 1.f;
+ const auto alpha=info.GetAlpha();
+ return info.GetVisible()&&alpha>0.0?std::min(1.f,float(alpha*.01)):0.f;
+}
 bool KeyboardBlocked(bool updateHud=false){
  auto* ui=RE::UI::GetSingleton();
  if(!ui){if(updateHud)hudScreenClear=false;return true;}
  HudVisibility screen;
+ RE::GPtr<RE::HUDMenu> hud;
  {
  RE::BSSpinLockGuard guard(ui->processMessagesLock);
+ if(updateHud)hud=ui->GetMenu<RE::HUDMenu>();
  using F=RE::UI_MENU_FLAGS;
  for(const auto& [name,entry]:ui->menuMap){
   auto* m=entry.menu.get();
@@ -672,7 +687,9 @@ bool KeyboardBlocked(bool updateHud=false){
  const bool blocked=uiinput::OwnsKeyboard(menuOpen.load(),ui,screen);
  if(updateHud){
   const bool preview=menuOpen.load()&&previewHud.load();
-  hudScreenClear=(!blocked||preview)&&screen.visible(ui->IsShowingMenus(),ui->closingAllMenus,ui->GameIsPaused(),preview);
+  const bool clear=(!blocked||preview)&&screen.visible(ui->IsShowingMenus(),ui->closingAllMenus,ui->GameIsPaused(),preview);
+  hudNative=clear?(preview?1.f:NativeHudOpacity(hud)):0.f;
+  hudScreenClear=clear;
  }
  return blocked;
 }
@@ -1023,15 +1040,22 @@ void __stdcall Render(){
 }
 void __stdcall DrawHud(){
  using namespace ImGuiMCP;
- if(!ready.load()||!hudScreenClear.load())return;
- Session view;HudTheme theme;float opacity=1.0f;const bool preview=menuOpen.load()&&previewHud.load();
+ static HudReveal reveal;
+ const auto now=Clock::now();
+ const bool preview=menuOpen.load()&&previewHud.load();
+ const bool clear=ready.load()&&hudScreenClear.load();
+ const float fade=reveal.sample(Millis(now),hudLoad.load(),clear,hudNative.load());
+ if(!clear)return;
+ Session view;HudTheme theme;float opacity=1.0f;
  {
   std::scoped_lock g(lock);
   if(!preview){
    if(menuOpen.load()||!ready.load())return;
-   const auto now=Clock::now();
+   // Keep timed fuel notices visible for their configured interval.
+   if(reveal.loading&&hudPlayable&&state.config.hudMode==EventOnly&&hudUntil>now)
+    hudUntil=now+std::chrono::milliseconds(HudDisplayDurationMs(state.config));
    const auto left=[&](Clock::time_point end){return std::chrono::duration_cast<std::chrono::milliseconds>(end-now).count();};
-   opacity=FuelHudOpacity(state.config,equipped,hudPlayable,state.lit,left(hudUntil),left(hudOffUntil),hudOffDurationMs);
+   opacity=fade*FuelHudOpacity(state.config,equipped,hudPlayable,state.lit,left(hudUntil),left(hudOffUntil),hudOffDurationMs);
   }
   view=state;theme=ResizeFuelGauge(HudThemeFor(view.config.hudStyle),view.config.hudLength,view.config.hudHeight);
   theme.title=Localize("Lantern","\353\236\234\355\204\264");theme.on=Localize("ON","\354\240\220\353\223\261");theme.off=Localize("OFF","\354\206\214\353\223\261");
@@ -1168,7 +1192,7 @@ void ResetTransient(){
  torchGraph={};oar::flags=0;oar::native=false;
  FinishTransfer();retryMotion.reset();keyCollision=false;keyOil={};
  modes={};wornItem=-1;ClearRequest();
- hudScreenClear=false;
+ hudScreenClear=false;hudNative=0.f;++hudLoad;
 
  FlushSettings(true);lastEmptyNotification={};previewHud=false;livearm::SetHold(nullptr,false);
  StopAction(true);DropGearGesture();equipmentDirty=false;equipObserved=false;lastLanternKind=-1;lastFlameKind=-2;lastFlameLit=false;flameNextCheck={};

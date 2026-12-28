@@ -1,4 +1,8 @@
-Dynamic Wearable Lantern 1.1.2
+Dynamic Wearable Lantern 1.1.3
+
+After a load, the lantern HUD waits 1.6 seconds once the game HUD is visible, then fades in over 0.95 seconds. It fades back in over 0.36 seconds after ordinary menus. This applies to Vanilla, Nordic and custom skins.
+
+With a weapon drawn, the left arm stays in front of the torso while the lantern travels around the outside of the right hip in both directions. The right hand keeps its weapon pose. This applies to both front-right and back-right mounts.
 
 Lantern toggling, carry switching and manual refills ignore shortcuts in menus and search fields, including Inventory, Magic, Console and Modex. Press the key again after returning to gameplay.
 
@@ -24,10 +28,10 @@ Taking the lantern takes 1.50 seconds and stowing it takes 1.45 seconds. The han
 OAR authors can use DWL_IsHandLantern for hand carry and DWL_IsTransferringLantern for either transfer. Both apply only to the player.
 
 Use one installation route
-• With 1.1.0 or 1.1.1, install DWL_1.1.2_DLL_Update_SE-AE_MO2.zip below the existing mod. This replaces only the DLL.
-• For 1.0.1 or a 1.1 test build, keep the current installation enabled and place DWL_1.1.2_Update_SE-AE_MO2_KO-EN.zip below it in MO2. Let the new DLL, ESP, meshes and physics files win. DWL.ini is preserved.
-• Stable 1.1.2 includes the features of test build 1.1.4. MO2 may show a version downgrade.
-• For a fresh installation disable older versions, install Dynamic_Wearable_Lantern_1.1.2_SE-AE_MO2_KO-EN.zip and enable DynamicWearableLantern.esp. Select SE 1.5.97 with SKSE64 2.0.20 or AE 1.6.1170 with SKSE64 2.2.6. Use matching Address Library, FSMP and SKSE Menu Framework 3 builds.
+• With 1.1.0–1.1.2, install DWL_1.1.3_DLL_Update_SE-AE_MO2.zip below the existing mod. This replaces only the DLL.
+• For 1.0.1 or a 1.1 test build, keep the current installation enabled and place DWL_1.1.3_Update_SE-AE_MO2_KO-EN.zip below it in MO2. Let the new DLL, ESP, meshes and physics files win. DWL.ini is preserved.
+• Stable 1.1.3 includes the features of test build 1.1.4. MO2 may show a version downgrade.
+• For a fresh installation disable older versions, install Dynamic_Wearable_Lantern_1.1.3_SE-AE_MO2_KO-EN.zip and enable DynamicWearableLantern.esp. Select SE 1.5.97 with SKSE64 2.0.20 or AE 1.6.1170 with SKSE64 2.2.6. Use matching Address Library, FSMP and SKSE Menu Framework 3 builds.
 
 Controls
 Craft or buy one lantern and equip it in slot 55. Use L for the light and K to take or stow the lantern. Existing bindings in SKSE Menu Framework take priority. Taking the lantern clears conflicting left-hand weapons, shields, torches, spells or two-handed weapons including bows and crossbows. Right-hand one-handed weapons remain equipped. Cleared items stay unequipped. A newly equipped offhand item stows the lantern. Blocked releases time out without repeated requests. Switching preserves light, oil, design and belt position. Gestures are for third person. Input is restricted when paused, mounted or swimming.
