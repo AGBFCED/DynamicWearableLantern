@@ -1,4 +1,4 @@
-# Dynamic Wearable Lantern 1.1.3
+# Dynamic Wearable Lantern 1.1.3.1
 
 [GitHub Releases](https://github.com/AGBFCED/DynamicWearableLantern/releases) · [한국어 안내](docs/Readme_KO.txt) · [English guide](docs/Readme_EN.txt) · [변경 기록](CHANGELOG.md)
 
@@ -8,6 +8,12 @@
 | Skyrim AE 1.6.1170 | 2.2.6 | AE |
 
 ## 한국어
+
+3인칭에서 랜턴 조작에 쓰는 팔 관절에만 랜턴 동작을 우선 적용합니다. 장착·해제, 점등·소등, 수동 기름 보충과 허리 ↔ 손 전환에 적용됩니다. 손을 뻗을 때는 시작 자세를 기준으로 삼고, 손을 뗄 때는 그때의 대기·이동 자세로 돌아갑니다. 동작 도중 대기 모션이 바뀌면서 팔이 튀거나 뒤틀리는 현상을 줄이기 위한 변경입니다.
+
+1.1.3.1 Arm Priority Test를 이미 사용 중이라면 DLL이 같으므로 다시 설치할 필요가 없습니다. 대기 모션이나 횃불 모션을 바꾸는 모드와의 조합은 게임에서 확인해 주세요.
+
+### 주요 기능
 
 로딩이 끝나고 기본 HUD가 보이면 1.6초 기다린 뒤 랜턴 HUD가 0.95초에 걸쳐 나타납니다. 일반 메뉴를 닫으면 0.36초 동안 서서히 나타납니다. 바닐라, 노르딕, 커스텀 스킨에 모두 적용됩니다.
 
@@ -25,14 +31,20 @@
 
 **필수 모드**는 게임 버전에 맞는 SKSE64, Address Library, FSMP, SKSE Menu Framework 3과 [Open Animation Replacer 3.1.1](https://www.nexusmods.com/skyrimspecialedition/mods/92109)입니다.
 
-**MO2 설치** 시 SE 1.5.97 또는 AE 1.6.1170과 언어를 선택하세요.
+**MO2 설치** 시 SE 1.5.97 또는 AE 1.6.1170을 선택하세요. DLL 전용 업데이트는 기존 언어를 유지합니다.
 
-- 1.1.0~1.1.2 사용자는 기존 모드를 켜 두고 **DWL_1.1.3_DLL_Update**를 아래에 배치하세요. 이전 DLL 패치는 꺼도 됩니다.
-- 새 설치는 **Dynamic_Wearable_Lantern_1.1.3** 통합본을 사용하세요.
-- 1.0.1 또는 1.1 테스트판 사용자는 기존 설치를 유지하고 **DWL_1.1.3_Update**를 아래에 배치하세요. 기존 DWL.ini는 유지됩니다. 정식 1.1.3에 1.1.4 테스트판 기능이 포함되어 있어 MO2의 버전 표시가 낮아질 수 있습니다.
+- 정식 1.1.0~1.1.3 사용자는 기존 모드를 켜 두고 **DWL_1.1.3.1_DLL_Update**를 아래에 배치하세요. 이전 DLL 패치는 꺼도 됩니다.
+- 새 설치는 **Dynamic_Wearable_Lantern_1.1.3.1** 통합본을 사용하세요.
+- 1.0.1 또는 구형 1.1 테스트판 사용자는 기존 설치를 유지하고 **DWL_1.1.3.1_Update**를 아래에 배치하세요. 기존 DWL.ini는 유지됩니다. 정식 1.1.3.1에 1.1.4 테스트판 기능이 포함되어 있어 MO2의 버전 표시가 낮아질 수 있습니다.
 - Amber와 Moon은 선택 사항입니다. 커스텀 HUD의 기본 스킨은 Amber입니다.
 
 ## English
+
+In third person, lantern gestures take priority only on the arm joints they use. Each reach starts from the pose at the beginning of the gesture and blends back into the current idle or movement as the hand releases. This reduces abrupt arm twists when a custom idle changes during equip, unequip, lighting, refilling or transfer.
+
+If you already use 1.1.3.1 Arm Priority Test, you have the same DLL and can skip this update. Check your particular idle and torch animation replacements in game.
+
+### Features
 
 After a load, the lantern HUD waits 1.6 seconds once the game HUD is visible, then fades in over 0.95 seconds. It fades back in over 0.36 seconds after ordinary menus. This applies to Vanilla, Nordic and custom skins.
 
@@ -40,11 +52,11 @@ With a weapon drawn, the left arm stays in front of the torso while the lantern 
 
 Lantern toggling, carry switching and manual refills ignore shortcuts in menus and search fields, including Inventory, Magic, Console and Modex. Press the key again after returning to gameplay.
 
-Press Esc while rebinding to clear the selected shortcut. Click Cancel to keep it. Install the DLL Update below DWL 1.1.0–1.1.2 in MO2.
+Press Esc while rebinding to clear the selected shortcut. Click Cancel to keep it.
 
 Use **K** to move a lantern between your belt and left hand, and **L** to switch the light in or out of combat. With automatic refills disabled, **`]`** uses one oil without changing the light state. All three keys are configurable. Taking the lantern clears conflicting equipment and leaves it unequipped. Existing hand lantern IDs remain compatible with old saves.
 
-Install matching SKSE64, Address Library, FSMP, SKSE Menu Framework 3 and Open Animation Replacer 3.1.1. Choose SE 1.5.97 or AE 1.6.1170 and your language in MO2. Use the full installer for a new setup or place the Update below 1.0.1 or a 1.1 test build to preserve DWL.ini. Stable 1.1.3 includes the features of test build 1.1.4. Amber and Moon are optional HUD skins.
+Install matching SKSE64, Address Library, FSMP, SKSE Menu Framework 3 and Open Animation Replacer 3.1.1. Choose SE 1.5.97 or AE 1.6.1170 in MO2 and select your language when prompted. Use the full installer for a new setup. For stable 1.1.0–1.1.3, place **DLL_Update** below your existing installation in MO2. For 1.0.1 or a legacy 1.1 test build, use **Update** instead. Both updates preserve DWL.ini. Stable 1.1.3.1 includes the features of test build 1.1.4. Amber and Moon are optional HUD skins.
 
 [HUD 제작 안내](HUD_KO.txt) · [Custom HUD](HUD_EN.txt) · [게임 확인 항목](docs/native/TEST.md)
 

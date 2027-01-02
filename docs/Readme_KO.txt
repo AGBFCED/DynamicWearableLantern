@@ -1,4 +1,8 @@
-Dynamic Wearable Lantern 1.1.3
+Dynamic Wearable Lantern 1.1.3.1
+
+3인칭에서 랜턴 조작에 쓰는 팔 관절에만 랜턴 동작을 우선 적용합니다. 장착·해제, 점등·소등, 수동 기름 보충과 허리 ↔ 손 전환에 적용됩니다. 손을 뻗을 때는 시작 자세를 기준으로 삼고, 손을 뗄 때는 그때의 대기·이동 자세로 돌아갑니다. 동작 도중 대기 모션이 바뀌면서 팔이 튀거나 뒤틀리는 현상을 줄이기 위한 변경입니다.
+
+1.1.3.1 Arm Priority Test를 이미 사용 중이라면 DLL이 같으므로 다시 설치할 필요가 없습니다. 대기 모션이나 횃불 모션을 바꾸는 모드와의 조합은 게임에서 확인해 주세요.
 
 로딩이 끝나고 기본 HUD가 보이면 1.6초 기다린 뒤 랜턴 HUD가 0.95초에 걸쳐 나타납니다. 일반 메뉴를 닫으면 0.36초 동안 서서히 나타납니다. 바닐라, 노르딕, 커스텀 스킨에 모두 적용됩니다.
 
@@ -36,11 +40,11 @@ https://www.nexusmods.com/skyrimspecialedition/mods/92109
 • OAR 조건 DWL_IsHandLantern은 플레이어의 손 랜턴을, DWL_IsTransferringLantern은 전환 중인 상태를 감지합니다. 바닐라 HKX 파일은 포함하지 않습니다.
 
 설치 방법은 하나만 선택하세요.
-• 1.1.0~1.1.2 사용자는 DWL_1.1.3_DLL_Update_SE-AE_MO2.zip을 본편 아래에 설치하면 됩니다. 기존 키 설정과 언어는 유지됩니다.
-• 새 설치는 기존 DWL 본편과 업데이트를 끄고 Dynamic_Wearable_Lantern_1.1.3_SE-AE_MO2_KO-EN.zip을 설치하세요.
-• 1.0.1 또는 1.1 테스트판 사용자는 기존 설치를 유지하고 DWL_1.1.3_Update_SE-AE_MO2_KO-EN.zip을 MO2 왼쪽에서 그 아래에 놓으세요. DLL, ESP, 메시와 물리 설정에 새 파일이 우선해야 합니다. DWL.ini는 유지됩니다.
-• 1.1.4 테스트판의 기능을 정식판 1.1.3에 통합했습니다. MO2에서 버전이 낮아진 것으로 보일 수 있습니다.
-• 게임 버전과 언어를 선택하고 DynamicWearableLantern.esp를 켜세요. SE 1.5.97은 SKSE64 2.0.20, AE 1.6.1170은 SKSE64 2.2.6을 사용합니다. 해당 버전의 Address Library, FSMP, SKSE Menu Framework 3 및 OAR 3.1.1이 필요합니다.
+• 정식 1.1.0~1.1.3 사용자는 DWL_1.1.3.1_DLL_Update_SE-AE_MO2.zip을 본편 아래에 설치하면 됩니다. 기존 키 설정과 언어는 유지됩니다.
+• 새 설치는 기존 DWL 본편과 업데이트를 끄고 Dynamic_Wearable_Lantern_1.1.3.1_SE-AE_MO2_KO-EN.zip을 설치하세요.
+• 1.0.1 또는 구형 1.1 테스트판 사용자는 기존 설치를 유지하고 DWL_1.1.3.1_Update_SE-AE_MO2_KO-EN.zip을 MO2 왼쪽에서 그 아래에 놓으세요. DLL, ESP, 메시와 물리 설정에 새 파일이 우선해야 합니다. DWL.ini는 유지됩니다.
+• 정식 1.1.3.1에는 구형 1.1.4 테스트판의 기능도 포함됩니다. MO2에서 버전이 낮아진 것으로 보일 수 있습니다.
+• 게임 버전을 고르고 언어 선택 화면이 있으면 원하는 언어를 선택하세요. 설치 후 DynamicWearableLantern.esp를 켜세요. SE 1.5.97은 SKSE64 2.0.20, AE 1.6.1170은 SKSE64 2.2.6을 사용합니다. 해당 버전의 Address Library, FSMP, SKSE Menu Framework 3 및 OAR 3.1.1이 필요합니다.
 
 사용법
 • 대장간이나 상점에서 원하는 디자인의 랜턴 하나를 구해 착용하세요. 장비 칸은 55번입니다. 3인칭에서 장착·해제와 허리 ↔ 손 전환 동작을 사용합니다.

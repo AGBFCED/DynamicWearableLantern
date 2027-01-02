@@ -1,4 +1,4 @@
-"""Pack DWL 1.1.3 from the full 1.0.1 release archive."""
+"""Pack DWL 1.1.3.1 from the full 1.0.1 release archive."""
 from unify import unified
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
@@ -76,7 +76,7 @@ def version_step(update):
  return s
 def test(zipfile,dlls,old,update):
  with ZipFile(zipfile) as z:
-  cfg=ET.fromstring(z.read(XML));assert ET.fromstring(z.read(INFO)).findtext('Version')=='1.1.3'
+  cfg=ET.fromstring(z.read(XML));assert ET.fromstring(z.read(INFO)).findtext('Version')=='1.1.3.1'
   groups=cfg.findall('./installSteps/installStep/optionalFileGroups/group')
   assert all('Open Animation Replacer' in p.findtext('description') for p in groups[0].findall('plugins/plugin'))
   assert len(groups)==2
@@ -125,7 +125,7 @@ def main(oldzip,out):
  for update in (False,True):
   files=({k:b for k,b in full.items() if k in delta or k.startswith(('Language/','Core/DWL_HUD_'))} if update else dict(full))
   cfg=ET.fromstring(old[XML])
-  cfg.find('moduleName').text='Dynamic Wearable Lantern 1.1.3'+(' · Update for 1.0.1 / 1.1 Test' if update else '')
+  cfg.find('moduleName').text='Dynamic Wearable Lantern 1.1.3.1'+(' · Update for 1.0.1 / 1.1 Test' if update else '')
   steps=cfg.find('installSteps')
   steps.remove(steps.find('installStep'))
   if update:
@@ -135,17 +135,17 @@ def main(oldzip,out):
   steps.insert(0,version_step(update))
   files[XML]=xml(cfg)
   info=ET.fromstring(old[INFO])
-  info.find('Version').text='1.1.3'
+  info.find('Version').text='1.1.3.1'
   info.find('Name').text=cfg.findtext('moduleName')
   info.find('Description').text='Skyrim SE 1.5.97 / Skyrim AE 1.6.1170 · Requires Open Animation Replacer 3.1.1 · '+('Requires DWL 1.0.1 or a 1.1 test build' if update else 'Complete install · 한국어 / English')
   files[INFO]=xml(info)
   for rt,b in dlls.items():files['Runtime/'+rt.upper()+'/'+DLL]=b
-  path=out/('DWL_1.1.3_Update_SE-AE_MO2_KO-EN.zip' if update else 'Dynamic_Wearable_Lantern_1.1.3_SE-AE_MO2_KO-EN.zip')
+  path=out/('DWL_1.1.3.1_Update_SE-AE_MO2_KO-EN.zip' if update else 'Dynamic_Wearable_Lantern_1.1.3.1_SE-AE_MO2_KO-EN.zip')
   save(path,files)
   test(path,dlls,full,update)
- # The stable 1.1.0 build needs a DLL-only update. Preserve both INIs and the ESP.
+ # Stable 1.1.0 through 1.1.3 need a DLL-only update. Preserve both INIs and the ESP.
  cfg=ET.fromstring(old[XML])
- name='Dynamic Wearable Lantern 1.1.3 · DLL update for 1.1.0–1.1.2'
+ name='Dynamic Wearable Lantern 1.1.3.1 · DLL update for 1.1.0–1.1.3'
  cfg.find('moduleName').text=name
  cfg.remove(cfg.find('requiredInstallFiles'))
  steps=cfg.find('installSteps')
@@ -153,15 +153,15 @@ def main(oldzip,out):
  steps.set('order','Explicit')
  step=version_step(False)
  for d in step.findall('optionalFileGroups/group/plugins/plugin/description'):
-  d.text='DWL 1.1.0~1.1.2 아래에 설치하세요. 랜턴 HUD와 발도 중 오른쪽 허리 전환 모션을 업데이트합니다.\nInstall below DWL 1.1.0–1.1.2. Updates HUD fades and right-side transfers with a drawn weapon.\n\n'+d.text
+  d.text='DWL 1.1.0~1.1.3 아래에 설치하세요. 랜턴 동작 중 대기 모션이 팔에 겹치는 문제를 줄입니다. 기존 설정을 유지합니다.\nInstall below DWL 1.1.0–1.1.3. Reduces idle interference during lantern gestures and preserves settings.\n\n'+d.text
  steps.append(step)
  info=ET.fromstring(old[INFO])
  info.find('Name').text=name
- info.find('Version').text='1.1.3'
- info.find('Description').text='HUD and transfer update for DWL 1.1.0–1.1.2'
+ info.find('Version').text='1.1.3.1'
+ info.find('Description').text='Idle arm motion fix for DWL 1.1.0–1.1.3'
  files={XML:xml(cfg),INFO:xml(info)}
  for rt,b in dlls.items():files['Runtime/'+rt.upper()+'/'+DLL]=b
- path=out/'DWL_1.1.3_DLL_Update_SE-AE_MO2.zip'
+ path=out/'DWL_1.1.3.1_DLL_Update_SE-AE_MO2.zip'
  save(path,files)
  with ZipFile(path) as patch:
   tree=ET.fromstring(patch.read(XML))
@@ -179,5 +179,5 @@ def main(oldzip,out):
   folder=ROOT/name
   skin={p.relative_to(folder).as_posix():p.read_bytes() for p in folder.rglob('*') if p.is_file()}
   assert len(skin)==7 and all(k.startswith('Interface/DWL/HUD/') for k in skin)
-  save(out/f'DWL_1.1.3_{name}_Skin_MO2.zip',skin)
+  save(out/f'DWL_1.1.3.1_{name}_Skin_MO2.zip',skin)
 if __name__=='__main__':main(Path(sys.argv[1]),Path(sys.argv[2]))

@@ -1,6 +1,13 @@
-# 1.1.3 게임 확인 · SE 1.5.97 및 AE 1.6.1170
+# 1.1.3.1 게임 확인 · SE 1.5.97 및 AE 1.6.1170
 
 게임을 종료하고 별도 MO2 프로필에서 통합본을 설치하세요. 실행 파일 버전과 언어를 고른 뒤 SKSE로 실행합니다. 각 게임 버전에서 저장 불러오기, 광원, 장착, 발도와 납도, 게임 재시작 후 설정과 기름 잔량을 확인합니다. 자동 테스트는 게임 렌더링과 물리 시뮬레이션을 대체하지 않습니다.
+
+## 1.1.3.1 대기 모션과 팔 동작
+
+- MO2의 파일 충돌 목록에서 1.1.3.1의 `SKSE/Plugins/DWL.dll`이 우선하는지 확인합니다. Arm Priority Test와 정식 핫픽스는 DLL이 같으므로 둘 중 하나만 사용합니다.
+- 팔짱을 끼거나 허리에 손을 올리는 대기 자세에서 장착·해제, 점등·소등, 수동 보충과 허리 ↔ 손 전환을 각각 시도합니다. 대기 모션이 바뀌는 순간에도 반복합니다.
+- 손을 뻗을 때 팔꿈치가 갑자기 뒤집히지 않는지, 반대 팔이 불필요하게 움직이지 않는지, 동작이 끝나면 현재 대기·이동 자세로 자연스럽게 이어지는지 확인합니다. 오른쪽 허리에서 납도한 채 전환할 때는 양손을 사용합니다.
+- 동작 도중 걷기·정지·발도·납도를 시도합니다. 문제가 남으면 게임 버전, 대기·횃불 모션 모드, 랜턴 위치, 무기 상태와 발생 시점을 기록합니다.
 
 ## 1.1.3 표시 및 전환
 
@@ -44,6 +51,8 @@
 방패 위치를 바꾸는 모드가 있으면 같은 세이브와 위치에서 설정별로 비교한다. 발도 중 플레이어와 장비 전체가 투명해지는 경우에는 캐릭터 및 카메라 설정도 분리해서 확인한다. 이 패치는 전역 카메라 설정이나 다른 장비의 가시성을 변경하지 않는다.
 
 ## English
+
+Test a folded-arm or hand-on-hip idle during equip, unequip, toggle, manual refill and transfer. Repeat across an idle change, a walking transition and a weapon draw. Watch for sudden elbow flips, unintended movement of the unused arm and a snap when the gesture ends. A sheathed right-side handoff uses both arms. Record the runtime, idle and torch replacers, mount and weapon state if the issue persists.
 
 Check loading, fast travel, inventory, map and console with Always enabled. Close a barter window while dialogue remains open. The gauge should resume only after leaving dialogue. Repeat with unpaused menus and each skin.
 
