@@ -29,6 +29,9 @@ struct Gesture {
  std::array<RE::NiNode*,3> assist{};
  heldpose::V clip{};
  int mount=0;
+ // Capture just the participating arm rotations, never an idle clip,
+ // skeleton transform, or persistent change to the animation graph.
+ std::array<M,3> entry{},assistEntry{};
 };
 inline std::atomic<std::shared_ptr<const Gesture>> current;
 inline std::atomic_bool live{false},holdLive{false};
@@ -50,6 +53,19 @@ inline std::atomic_uint64_t poseWrites{0},carryWrites{0},assistWrites{0};
 inline M HeldMatrix(const RE::NiMatrix3& r){
  M m{};for(unsigned y=0;y<3;++y)for(unsigned x=0;x<3;++x)m[y][x]=r.entry[y][x];return m;
 }
+inline void CaptureEntry(Gesture& g){
+ for(unsigned j=0;j<3;++j){
+  g.entry[j]=HeldMatrix(g.chain[j]->local.rotate);
+  if(g.assist[j])g.assistEntry[j]=HeldMatrix(g.assist[j]->local.rotate);
+ }
+}
+// Switch from the frozen start pose to the current graph only while
+// the gesture owns the full chain. Both bases then have zero influence.
+// A paired handoff reaches that plateau later when taking than hanging.
+inline bool Entering(const Gesture& g,float t){
+ if(!IsTransfer(g.verb))return t<.5f;
+ return t*MotionMs(g.verb)<(g.verb==MotionVerb::Unhook?900.f:550.f);
+}
 inline heldpose::V HeldVector(const RE::NiPoint3& p){return {p.x,p.y,p.z};}
 inline heldpose::V HeldSegment(RE::NiNode* a,RE::NiNode* b){
  RE::NiPoint3 offset{};
@@ -58,6 +74,23 @@ inline heldpose::V HeldSegment(RE::NiNode* a,RE::NiNode* b){
   offset=b->local*offset;b=b->parent;
  }
  return {};
+}
+// In Pulse all three locals are staged before Update runs. The parent's
+// world rotation still belongs to the preceding idle in this case. Compose
+// the staged chain, including any intermediate twist nodes, without writing
+// cached world transforms. Ordinary engine passes use the fresh parent.
+inline thread_local bool staging=false;
+inline RE::NiTransform ParentFrame(RE::NiNode* shoulder,RE::NiNode* node){
+ if(!staging||!shoulder||node==shoulder)return node->parent->world;
+ auto* p=node->parent;
+ auto chain=p->local;
+ for(unsigned depth=0;depth<12;++depth){
+  if(p==shoulder&&p->parent)return p->parent->world*chain;
+  p=p->parent;
+  if(!p)break;
+  chain=p->local*chain;
+ }
+ return node->parent->world;
 }
 inline M PoseHeldCarry(const M& base,const Gesture& hold,int joint,float age,float lift){
  using namespace heldpose;
@@ -94,13 +127,14 @@ inline M PoseHeldAction(const M& base,const Gesture& action,const Gesture* hold,
  auto* shoulder=action.chain[0];
  if(!node||!node->parent||!shoulder||!shoulder->parent||!action.root)return base;
  const auto sceneBasis=HeldMatrix(action.root->world.rotate);
- const auto parent=HeldMatrix(node->parent->world.rotate);
+ const auto frame=ParentFrame(shoulder,node);
+ const auto parent=HeldMatrix(frame.rotate);
  const auto from=HeldVector(shoulder->parent->world*shoulder->local.translate);
  const auto scale=std::abs(action.root->world.scale);
  if(!(scale>.25f&&scale<4.f))return base;
  if(joint==2){
   const float angle=WristTurn(t,action.verb==MotionVerb::Snuff)*(action.position==kQuickPosition?.70f:1.f);
-  return ToM(HeldMul(ToQ(base),HeldAxis(1,angle)));
+  return BlendArm(base,ToM(HeldMul(ArmRest(false,2),HeldAxis(1,angle))),SwitchEnvelope(t),ArmRest(false,2));
  }
  const float a=Len(HeldSegment(action.chain[0],action.chain[1]))*scale;
  const float b=Len(HeldSegment(action.chain[1],action.chain[2]))*scale;
@@ -123,22 +157,10 @@ inline M PoseHeldAction(const M& base,const Gesture& action,const Gesture* hold,
  const auto dir=joint==0?route.bones.upper:route.bones.lower;
  if(Len(dir)<1.f)return base;
  const auto limb=HeldSegment(node,action.chain[joint+1]);
- const auto rot=Aim(base,limb,ToLocal(parent,inWorld(dir)),SwitchEnvelope(t)*.948f);
- const auto start=local(HeldVector(node->parent->world*node->local.translate));
- const auto end=start+orientation(Apply(parent,Apply(rot,limb*std::abs(node->parent->world.scale*node->local.scale))));
- if(ClearTorso(start,end,route.side,route.front))return rot;
- const auto baseEnd=start+orientation(Apply(parent,Apply(base,limb*std::abs(node->parent->world.scale*node->local.scale))));
- if(!ClearTorso(start,baseEnd,route.side,route.front))return base;
- // Where this joint's blend hits the chest, approach the safe boundary
- // smoothly instead of snapping directly to the live pose.
- float lo=0.f,hi=1.f;M best=base;
- for(unsigned i=0;i<7;++i){
-  const float weight=(lo+hi)*.5f;
-  const auto trial=ToM(Nlerp(ToQ(base),ToQ(rot),weight));
-  const auto trialEnd=start+orientation(Apply(parent,Apply(trial,limb*std::abs(node->parent->world.scale*node->local.scale))));
-  if(ClearTorso(start,trialEnd,route.side,route.front)){best=trial;lo=weight;}else hi=weight;
- }
- return best;
+ // FrontRoute clamps the entire upper/lower IK solution to the safe
+ // side of the torso. Blend the final solution once, without snapping
+ // either joint back to a crossed idle on the way in or out.
+ return ArmAim(base,false,joint,limb,ToLocal(parent,inWorld(dir)),SwitchEnvelope(t));
 }
 
 inline transferpose::Sample TransferSample(const Gesture& g,Clock::time_point now){
@@ -156,7 +178,7 @@ inline M PoseTransfer(const M& base,const Gesture& g,bool left,int j,Clock::time
  const auto shoulder=ToLocal(basis,origin-HeldVector(root.translate))*(1.f/root.scale);
  return transferpose::Joint(base,j,left,g.verb==MotionVerb::Unhook,TransferSample(g,now),
   shoulder,j==2?V{}:HeldSegment(n,nodes[j+1]),Len(HeldSegment(nodes[0],nodes[1])),
-  Len(HeldSegment(nodes[1],nodes[2])),basis,HeldMatrix(n->parent->world.rotate));
+  Len(HeldSegment(nodes[1],nodes[2])),basis,HeldMatrix(ParentFrame(nodes[0],n).rotate));
 }
 inline bool ApplyPalmGrip(RE::NiNode* grip,const Gesture& hold,const Gesture* motion){
  using namespace heldpose;
@@ -203,7 +225,7 @@ inline bool ApplyPalmGrip(RE::NiNode* grip,const Gesture& hold,const Gesture* mo
 }
 
 template<class Next>
-void WithGesture(RE::NiNode* node,Next&& next){
+void WithGesture(RE::NiNode* node,Next&& next,Clock::time_point now={}){
  if(manualPass||(!live.load(std::memory_order_relaxed)&&!holdLive.load(std::memory_order_relaxed))||inside==node){next();return;}
  auto gesture=current.load(std::memory_order_acquire);
  auto hold=holdPose.load(std::memory_order_acquire);
@@ -230,7 +252,7 @@ void WithGesture(RE::NiNode* node,Next&& next){
   for(int j=0;j<3;++j)if(other[j]==node)g=j;
  }
  if(g<0&&h<0){next();return;}
- const auto now=Clock::now();
+ if(now==Clock::time_point{})now=Clock::now();
  const float t=g<0?0.f:std::chrono::duration<float,std::milli>(now-gesture->start).count()/MotionMs(gesture->verb);
  const bool staged=g>=0&&t>0.f&&t<1.f;
  if(!staged&&(h<0||hold->wristOnly)){next();return;}
@@ -239,6 +261,7 @@ void WithGesture(RE::NiNode* node,Next&& next){
  const auto base=node->local.rotate;
  M m{};
  for(std::size_t y=0;y<3;++y)for(std::size_t x=0;x<3;++x)m[y][x]=base.entry[y][x];
+ if(staged&&Entering(*gesture,t))m=(left?gesture->entry:gesture->assistEntry)[g];
  M rotation=m;
  if(h>=0){
   // Hold the lantern steadily in the left hand for both right-hand gestures.
@@ -248,7 +271,7 @@ void WithGesture(RE::NiNode* node,Next&& next){
  if(staged&&IsTransfer(gesture->verb))rotation=PoseTransfer(rotation,*gesture,left,g,now);
  else if(staged&&(gesture->position==kHeldActionPosition||gesture->position==kQuickPosition))rotation=PoseHeldAction(m,*gesture,hold.get(),g,t);
  else if(staged&&gesture->position==kHeldArmPosition)
-  rotation=OverlayHeldArm(rotation,g,gesture->verb,t,false);
+  rotation=OverlayHeldArm(rotation,g,gesture->verb,t);
  else if(staged&&h<0)rotation=BeltPose(m,gesture->position,gesture->verb,g,t);
  auto* prior=inside;
  inside=node;
@@ -370,6 +393,7 @@ inline bool BeginTransfer(RE::NiAVObject* root,const Transfer& move,Clock::time_
  g.clip=heldpose::ToLocal(HeldMatrix(w.rotate),HeldVector(socket)-HeldVector(w.translate))*(1.f/w.scale);
  if(!(heldpose::Len(g.clip)<180.f))return false;
  g.mount=move.position;
+ CaptureEntry(g);
  current.store(std::make_shared<const Gesture>(g),std::memory_order_release);
  live.store(true,std::memory_order_release);
  return true;
@@ -378,6 +402,7 @@ inline bool Begin(RE::NiAVObject* root,int position,MotionVerb verb,Clock::time_
  if(!root||Active())return false;
  Gesture g{root,{},now,position,verb};
  if(!ResolveChain(g))return false;
+ CaptureEntry(g);
  current.store(std::make_shared<const Gesture>(g),std::memory_order_release);
  live.store(true,std::memory_order_release);
  return true;
@@ -399,7 +424,7 @@ inline void Maintain(RE::NiAVObject* root,ArmAccess access,Clock::time_point now
 // Certain skeletons override the NiNode update slots. When no gesture reaches
 // those hooks, evaluate the same three local transforms on the game thread.
 // Restore every local on return. The next Havok pass owns the underlying pose.
-inline void Pulse(RE::NiAVObject* root){
+inline void Pulse(RE::NiAVObject* root,Clock::time_point now=Clock::now()){
  auto motion=current.load();
  auto hold=holdPose.load();
  if(!root||(!motion&&!hold))return;
@@ -410,21 +435,26 @@ inline void Pulse(RE::NiAVObject* root){
   if(source.root!=root||!nodes[0]||!nodes[1]||!nodes[2])return;
   auto probe=source;probe.position=position;
   if(!ResolveChain(probe)||probe.chain!=nodes)return;
+  const auto prior=staging;
+  staging=true;
   WithGesture(nodes[0],[&]{WithGesture(nodes[1],[&]{WithGesture(nodes[2],[&]{
    manualPass=true;
    RE::NiUpdateData data{};
    nodes[0]->Update(data);
    manualPass=false;
-  });});});
+  },now);},now);},now);
+  staging=prior;
  };
+ // When both chains need fallback, the switching hand must see the
+ // current lantern position. A shared carry/gesture chain is updated once.
+ const bool needsCarry=hold&&!hold->wristOnly&&hold->root==root&&carryWrites.load()==leftCount;
+ fallbackHold.store(needsCarry,std::memory_order_release);
+ if(needsCarry)update(*hold,kHeldArmPosition,hold->chain);
  if(motion&&motion->root==root){
   if(poseWrites.load()==mainCount)update(*motion,motion->position,motion->chain);
   if(IsTransfer(motion->verb)&&motion->assist[0]&&assistWrites.load()==rightCount)
    update(*motion,motion->mount,motion->assist);
  }
- const bool needsCarry=hold&&!hold->wristOnly&&hold->root==root&&carryWrites.load()==leftCount;
- fallbackHold.store(needsCarry,std::memory_order_release);
- if(needsCarry)update(*hold,kHeldArmPosition,hold->chain);
  mainCount=poseWrites.load();leftCount=carryWrites.load();rightCount=assistWrites.load();
 }
 }

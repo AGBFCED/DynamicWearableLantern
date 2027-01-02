@@ -36,7 +36,7 @@ inline float SwitchEnvelope(float t){
  return SmoothGesture(t/.305f)*SmoothGesture((1.f-t)/.325f);
 }
 inline float ArmEnvelope(float t){
- return Ease(t/.24f)*Ease((1.0f-t)/.31f);
+ return SmoothGesture(t/.28f)*SmoothGesture((1.0f-t)/.32f);
 }
 struct Q {float x{},y{},z{},w{1.0f};};
 using M=std::array<std::array<float,3>,3>;
@@ -73,15 +73,38 @@ inline Q SampleArm(int position,MotionVerb verb,std::size_t j,float t){
  const auto& a=keys[i-1];const auto& b=keys[i];
  return Nlerp(a.joints[j],b.joints[j],std::clamp((t-a.t)/(b.t-a.t),0.f,1.f));
 }
+// Both right mount clips share a neutral frame. Use the authored left
+// frame for the other arm, including wrist roll on mirrored skeletons.
+inline Q ArmRest(bool left,std::size_t joint){
+ return kLanternKeys[left?2:0][0][0].joints[joint];
+}
+// An idle and a goal on opposite sides of 180 degrees can alternate
+// shortest paths every frame. Choose both quaternion signs relative to
+// the same rest frame, and curve long turns through that frame.
+inline M BlendArm(const M& live,const M& target,float amount,Q rest){
+ if(!(amount>0.f))return live;
+ if(amount>=1.f)return target;
+ const auto dot=[](Q a,Q b){return a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w;};
+ const auto align=[&](Q q){return dot(q,rest)<0.f?Q{-q.x,-q.y,-q.z,-q.w}:q;};
+ const Q a=align(ToQ(live)),b=align(ToQ(target));
+ const float u=1.f-amount,v=amount;
+ const float mid=4.f*u*v*std::max(0.f,.45f-dot(a,b))*.65f;
+ return ToM(Unit({a.x*u+b.x*v+rest.x*mid,a.y*u+b.y*v+rest.y*mid,
+                  a.z*u+b.z*v+rest.z*mid,a.w*u+b.w*v+rest.w*mid}));
+}
 inline M OverlayArm(const M& live,int position,MotionVerb verb,std::size_t joint,float t){
  const auto amount=ArmEnvelope(t);
- if(amount<=0.f)return live;
- return ToM(Nlerp(ToQ(live),SampleArm(position,verb,joint,t),amount));
+ if(amount<=0.f||joint>=3)return live;
+ return BlendArm(live,ToM(SampleArm(position,verb,joint,t)),amount,ArmRest(position==2,joint));
 }
 inline M BeltPose(const M& live,int position,MotionVerb verb,std::size_t joint,float t){
- if(t<=0.f||t>=1.f)return live;
- if(verb==MotionVerb::Ignite||verb==MotionVerb::Snuff)
-  return ToM(Nlerp(ToQ(live),SampleArm(position,verb,joint,t),SwitchEnvelope(t)*.68f));
+ if(joint>=3||IsTransfer(verb)||t<=0.f||t>=1.f)return live;
+ if(verb==MotionVerb::Ignite||verb==MotionVerb::Snuff){
+  // Preserve the tuned reach from the neutral key, but give contact
+  // full influence. A crossed-arm idle must not supply the other 32%.
+  const auto key=Nlerp(ArmRest(position==2,joint),SampleArm(position,verb,joint,t),.68f);
+  return BlendArm(live,ToM(key),SwitchEnvelope(t),ArmRest(position==2,joint));
+ }
  return OverlayArm(live,position,verb,joint,t);
 }
 inline constexpr std::array<const char*,3> RightArmNames{"NPC R UpperArm [RUar]","NPC R Forearm [RLar]","NPC R Hand [RHnd]"};

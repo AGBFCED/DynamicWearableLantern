@@ -10,7 +10,7 @@ RUNTIMES={'se':('Skyrim SE 1.5.97','2.0.20',0x01050610),'ae':('Skyrim AE 1.6.117
 DLL='SKSE/Plugins/DWL.dll'
 XML='fomod/ModuleConfig.xml'
 INFO='fomod/info.xml'
-def checked_dll(rt,version=0x01010030):
+def checked_dll(rt,version=0x01010031):
  b=(ROOT/rt/'DWL.dll').read_bytes()
  assert b[:2]==b'MZ' and b'c:\\users\\' not in b.lower()
  def u32(offset):return struct.unpack_from('<I',b,offset)[0]

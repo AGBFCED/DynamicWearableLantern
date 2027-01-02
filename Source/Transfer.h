@@ -69,7 +69,7 @@ inline Sample RightBelt(float t,float duration,int pos,V clip){
  const float match=SmoothGesture((t-(rear?.66f:.53f))/(rear?.225f:.24f));
  const auto lead=waiting+(grip-waiting)*match;
  const float relax=SmoothGesture((t-1.075f)/(duration-1.11f));
- const float weight=SmoothGesture((t-.01f)/.25f)*(1.f-relax);
+ const float weight=SmoothGesture((t-.01f)/.31f)*(1.f-relax);
  const float guide=SmoothGesture((t-.08f)/.30f)*(1.f-SmoothGesture((t-.965f)/.29f));
  return {grip,lead,weight,0.f,guide,.08f+.14f*across-.15f*rise,true};
 }
@@ -125,13 +125,16 @@ inline M Joint(const M& base,int joint,bool left,bool take,const Sample& pose,
                V shoulder,V limb,float upper,float lower,const M& root,const M& parent){
  const float amount=left?pose.left:pose.right;
  if(amount<=0.f||joint<0||joint>2)return base;
- if(joint==2)return ToM(HeldMul(ToQ(base),HeldAxis(1,(take?-pose.roll:pose.roll)*amount*(left?1.f:-1.f))));
+ if(joint==2){
+  const auto twist=HeldAxis(1,(take?-pose.roll:pose.roll)*(left?1.f:-1.f));
+  return BlendArm(base,ToM(HeldMul(ArmRest(left,2),twist)),amount,ArmRest(left,2));
+ }
  const float side=left?-1.f:1.f;
  const auto goal=(left?pose.lead:pose.grip)+V{side*2.6f,-2.8f,1.9f};
  const auto bones=left&&pose.across?LeftAcross(shoulder,goal,upper,lower):
     ReachGoal(shoulder,goal,{side,.55f,-.65f},upper,lower);
  const auto dir=joint==0?bones.upper:bones.lower;
- return Len(dir)>1.f?Aim(base,limb,ToLocal(parent,Apply(root,dir)),amount*.98f):base;
+ return Len(dir)>1.f?ArmAim(base,left,joint,limb,ToLocal(parent,Apply(root,dir)),amount):base;
 }
 }
 }

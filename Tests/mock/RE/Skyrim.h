@@ -15,9 +15,16 @@ using NiMatrix3=Matrix;
 inline NiPoint3 operator-(NiPoint3 a,NiPoint3 b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
 struct NiTransform{
  NiPoint3 translate{};float scale{1};Matrix rotate{};
- NiTransform Invert()const{return {{-translate.x/scale,-translate.y/scale,-translate.z/scale},1/scale,rotate.Transpose()};}
- NiTransform operator*(const NiTransform& o)const{return {{translate.x+scale*o.translate.x,translate.y+scale*o.translate.y,translate.z+scale*o.translate.z},scale*o.scale,rotate*o.rotate};}
- NiPoint3 operator*(const NiPoint3& p)const{return {translate.x+scale*p.x,translate.y+scale*p.y,translate.z+scale*p.z};}
+ NiPoint3 operator*(const NiPoint3& p)const{
+  const auto row=[&](int i){return scale*(rotate.entry[i][0]*p.x+rotate.entry[i][1]*p.y+rotate.entry[i][2]*p.z);};
+  return {translate.x+row(0),translate.y+row(1),translate.z+row(2)};
+ }
+ NiTransform Invert()const{
+  NiTransform inv{{},1/scale,rotate.Transpose()};
+  inv.translate=inv*NiPoint3{-translate.x,-translate.y,-translate.z};
+  return inv;
+ }
+ NiTransform operator*(const NiTransform& o)const{return {(*this)*o.translate,scale*o.scale,rotate*o.rotate};}
 };
 struct NiUpdateData{};
 struct BSFixedString{

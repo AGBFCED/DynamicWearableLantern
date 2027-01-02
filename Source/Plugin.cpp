@@ -804,6 +804,7 @@ void Tick(){
   if(auto* root=p->Get3D(false))livearm::RefreshSocket(root,BeltSocket(root),p->GetWeaponState()==RE::WEAPON_STATE::kSheathed);
  }
  if(prior&&!livearm::Active()&&access.visible&&!modelChanged&&
+    (livearm::LightGesture(prior->verb)?access.Cue(prior->position):access.Allows(prior->position))&&
     now-prior->start<std::chrono::milliseconds(MotionMs(prior->verb))){
   // Keep elapsed phase on a skeleton change instead of replaying sounds or input.
   if(IsTransfer(prior->verb)&&transfer.active())TransferPose(p);

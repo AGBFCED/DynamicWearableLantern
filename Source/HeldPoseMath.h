@@ -32,6 +32,14 @@ inline M Aim(const M& base,V limb,V target,float strength){
  }else q=Unit({c.x,c.y,c.z,1.f+d});
  return ToM(Multiply(Nlerp({},q,std::clamp(strength,0.f,1.f)),ToQ(base)));
 }
+// Aim determines the direction of a bone, but leaves the twist of its
+// input untouched. Solve on the authored frame; blend into that answer
+// only once so that idle pronation cannot leak through the IK constraint.
+inline M ArmAim(const M& base,bool left,int joint,V limb,V target,float weight){
+ if(!(weight>0.f)||joint<0||joint>1||!(Len(limb)>.0001f&&Len(target)>.0001f))return base;
+ const auto rest=ToM(ArmRest(left,joint));
+ return BlendArm(base,Aim(rest,limb,target,1.f),weight,ArmRest(left,joint));
+}
 struct Reach{V upper,lower;};
 inline Reach ReachGoal(V shoulder,V target,V pole,float a,float b){
  if(!(a>1.f&&b>1.f))return {};
